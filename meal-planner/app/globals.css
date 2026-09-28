@@ -1,0 +1,131 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme {
+  --font-display: var(--font-space-grotesk), sans-serif;
+  --font-body: var(--font-inter), sans-serif;
+}
+
+/*
+ * Recipe Vault design system.
+ * Frosted prismatic glass — teal brand on an ice-white field.
+ */
+
+@theme inline {
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+  --radius-3xl: calc(var(--radius) + 12px);
+  --radius-4xl: calc(var(--radius) + 16px);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-ring-offset-background: var(--background);
+
+  --color-ice: var(--ice);
+  --color-ink: var(--ink);
+  --color-brand: var(--brand);
+  --color-brand-deep: var(--brand-deep);
+  --color-slate-body: var(--slate-body);
+  --color-star: var(--star);
+  --color-star-empty: var(--star-empty);
+  --color-aurora-sky: var(--aurora-sky);
+  --color-aurora-violet: var(--aurora-violet);
+  --color-aurora-rose: var(--aurora-rose);
+}
+
+:root {
+  --radius: 0.625rem;
+
+  --background: oklch(0.975 0.006 220);
+  --foreground: oklch(0.20 0.025 250);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.20 0.025 250);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.20 0.025 250);
+  --primary: oklch(0.56 0.105 205);
+  --primary-foreground: oklch(0.984 0.003 247.858);
+  --secondary: oklch(0.968 0.007 247.896);
+  --secondary-foreground: oklch(0.20 0.025 250);
+  --muted: oklch(0.968 0.007 247.896);
+  --muted-foreground: oklch(0.50 0.022 245);
+  --accent: oklch(0.968 0.007 247.896);
+  --accent-foreground: oklch(0.20 0.025 250);
+  --destructive: oklch(0.577 0.245 27.325);
+  --destructive-foreground: oklch(0.984 0.003 247.858);
+  --border: oklch(0.929 0.013 255.508);
+  --input: oklch(0.929 0.013 255.508);
+  --ring: oklch(0.56 0.105 205);
+
+  --ice: oklch(0.975 0.006 220);
+  --ink: oklch(0.20 0.025 250);
+  --brand: oklch(0.56 0.105 205);
+  --brand-deep: oklch(0.45 0.085 210);
+  --slate-body: oklch(0.50 0.022 245);
+  --star: oklch(0.80 0.17 80);
+  --star-empty: oklch(0.84 0.015 250);
+  --aurora-sky: oklch(0.82 0.10 220);
+  --aurora-violet: oklch(0.78 0.10 290);
+  --aurora-rose: oklch(0.87 0.04 10);
+}
+
+@layer base {
+  * {
+    border-color: var(--color-border);
+  }
+
+  body {
+    background-color: var(--color-ice);
+    color: var(--color-foreground);
+    font-family: var(--font-body);
+  }
+}
+
+@utility prism {
+  position: relative;
+  background: linear-gradient(135deg, oklch(1 0 0 / 0.72), oklch(1 0 0 / 0.5));
+  backdrop-filter: blur(16px);
+  border: 1px solid oklch(1 0 0 / 0.65);
+  box-shadow: 0 18px 40px -24px color-mix(in oklab, var(--color-brand) 45%, transparent);
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    background: linear-gradient(
+      120deg,
+      oklch(0.82 0.10 220 / 0.7),
+      oklch(0.78 0.10 290 / 0.5),
+      oklch(0.87 0.04 10 / 0.4),
+      oklch(0.84 0.16 160 / 0.5)
+    );
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    opacity: 0.55;
+    pointer-events: none;
+  }
+}
