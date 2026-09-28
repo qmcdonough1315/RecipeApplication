@@ -1,9 +1,20 @@
 "use client";
 
+import { saveRecipe as persistRecipe } from "@/app/add-recipe/actions";
+import { Toaster } from "@/components/ui/sonner";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
+import { toast } from "sonner";
 
 type Tab = "url" | "upload" | "manual";
+
+type ParsedRecipe = {
+  title: string;
+  ingredients: string[];
+  instructions: string[];
+  prepTime: string | number;
+  servings: string | number;
+};
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "url", label: "Paste URL" },
@@ -11,23 +22,28 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "manual", label: "Manual Text" },
 ];
 
+const fieldClass =
+  "w-full rounded-xl border border-white/70 bg-white/60 px-4 py-3 text-base outline-none placeholder:text-slate-body/50 focus:border-brand/40 focus:bg-white/80";
+
 export default function AddRecipe() {
   const [tab, setTab] = useState<Tab>("url");
   const [url, setUrl] = useState("");
   const [text, setText] = useState("");
   const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
+  const [title, setTitle] = useState("");
+  const [ingredients, setIngredients] = useState("");
+  const [instructions, setInstructions] = useState("");
+  const [prepTime, setPrepTime] = useState("");
+  const [servings, setServings] = useState("");
   const [fileName, setFileName] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    if (!loading) return;
-    const t = setTimeout(() => setLoading(false), 3200);
-    return () => clearTimeout(t);
-  }, [loading]);
-
-  function startParsing() {
-    setLoading(true);
-  }
+  const canImportUrl = url.trim().length > 0;
+  const canParseText = text.trim().length > 0;
 
   function onDrop(e: React.DragEvent) {
     e.preventDefault();
@@ -35,13 +51,111 @@ export default function AddRecipe() {
     if (f) setFileName(f.name);
   }
 
-  const canParse =
-    (tab === "url" && url.trim().length > 0) ||
-    (tab === "manual" && text.trim().length > 0) ||
-    (tab === "upload" && fileName !== null);
+  async function importRecipe() {
+    setLoading(true);
+    setError(null);
+    setSaved(false);
+
+    try {
+      const response = await fetch("/api/parse-recipe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: url.trim() }),
+      });
+      const data: ParsedRecipe | { error?: string } = await response.json();
+
+      if (!response.ok || !("title" in data)) {
+        const message =
+          "error" in data && data.error
+            ? data.error
+            : "Could not import that recipe.";
+        throw new Error(message);
+      }
+
+      fillReview(data);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Could not import that recipe.";
+      setError(message);
+      toast.error(message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function parseManualText() {
+    setLoading(true);
+    setError(null);
+    setSaved(false);
+
+    try {
+      const response = await fetch("/api/parse-recipe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: text.trim() }),
+      });
+      const data: ParsedRecipe | { error?: string } = await response.json();
+
+      if (!response.ok || !("title" in data)) {
+        const message =
+          "error" in data && data.error
+            ? data.error
+            : "Could not parse that recipe.";
+        throw new Error(message);
+      }
+
+      fillReview(data);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Could not parse that recipe.";
+      setError(message);
+      toast.error(message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function fillReview(recipe: ParsedRecipe) {
+    setTitle(recipe.title);
+    setIngredients(recipe.ingredients.join("\n"));
+    setInstructions(recipe.instructions.join("\n"));
+    setPrepTime(recipe.prepTime == null ? "" : String(recipe.prepTime));
+    setServings(recipe.servings == null ? "" : String(recipe.servings));
+    setReviewing(true);
+  }
+
+  async function onSave(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSaving(true);
+    setError(null);
+    setSaved(false);
+
+    try {
+      const result = await persistRecipe({
+        title,
+        ingredients: linesFrom(ingredients),
+        instructions: linesFrom(instructions),
+        sourceUrl: url,
+        prepTime,
+        servings,
+      });
+
+      if (result.error) {
+        throw new Error(result.error);
+      }
+
+      setSaved(true);
+      toast.success("Recipe saved to your vault.");
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Could not save the recipe.";
+      setError(message);
+      toast.error(message);
+    } finally {
+      setSaving(false);
+    }
+  }
 
   return (
     <div className="min-h-screen w-full bg-ice text-ink antialiased">
+      <Toaster />
       <div
         aria-hidden="true"
         className="pointer-events-none fixed -top-24 -left-20 size-72 rounded-full bg-aurora-sky/40 blur-3xl"
@@ -56,12 +170,20 @@ export default function AddRecipe() {
       />
 
       <main className="relative z-10 mx-auto flex min-h-screen max-w-2xl flex-col px-4 py-10 sm:px-6">
-        <Link
-          href="/"
-          className="mb-6 inline-flex items-center gap-1.5 text-sm font-medium text-slate-body transition-colors hover:text-brand"
-        >
-          <span aria-hidden="true">←</span> Back to vault
-        </Link>
+        <div className="mb-6 flex items-center justify-between gap-4">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-body transition-colors hover:text-brand"
+          >
+            <span aria-hidden="true">←</span> Back to vault
+          </Link>
+          <Link
+            href="/recipes"
+            className="text-sm font-semibold text-brand transition-colors hover:underline"
+          >
+            View recipes
+          </Link>
+        </div>
 
         <div className="mb-8 text-center">
           <h1 className="font-display text-3xl font-bold tracking-tight sm:text-4xl">
@@ -108,23 +230,17 @@ export default function AddRecipe() {
                   value={url}
                   onChange={(e) => setUrl(e.target.value)}
                   placeholder="https://cooking.nytimes.com/recipes/… or a TikTok link"
-                  className="w-full rounded-xl border border-white/70 bg-white/60 px-4 py-3 text-base outline-none placeholder:text-slate-body/50 focus:border-brand/40 focus:bg-white/80"
+                  className={fieldClass}
                 />
                 <p className="text-xs text-slate-body">
                   Works with most recipe sites, TikTok, Instagram, and more.
                 </p>
-                <button
-                  type="button"
-                  onClick={startParsing}
-                  disabled={!canParse || loading}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl px-5 py-3 font-display text-sm font-semibold text-primary-foreground shadow-lg transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50"
-                  style={{
-                    background:
-                      "linear-gradient(135deg, var(--brand), var(--brand-deep))",
-                  }}
+                <PrimaryButton
+                  onClick={importRecipe}
+                  disabled={!canImportUrl || loading || saving}
                 >
-                  <span aria-hidden="true">✨</span> Parse Recipe with AI
-                </button>
+                  {loading ? "Importing…" : "Import Recipe"}
+                </PrimaryButton>
               </div>
             )}
 
@@ -167,18 +283,14 @@ export default function AddRecipe() {
                     }}
                   />
                 </button>
-                <button
-                  type="button"
-                  onClick={startParsing}
-                  disabled={!canParse || loading}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl px-5 py-3 font-display text-sm font-semibold text-primary-foreground shadow-lg transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50"
-                  style={{
-                    background:
-                      "linear-gradient(135deg, var(--brand), var(--brand-deep))",
+                <PrimaryButton
+                  onClick={() => {
+                    setError("Photo import isn't available yet. Paste a recipe link instead.");
                   }}
+                  disabled={!fileName || loading || saving}
                 >
-                  <span aria-hidden="true">✨</span> Parse Recipe with AI
-                </button>
+                  Parse Recipe with AI
+                </PrimaryButton>
               </div>
             )}
 
@@ -196,20 +308,14 @@ export default function AddRecipe() {
                   onChange={(e) => setText(e.target.value)}
                   rows={8}
                   placeholder="Title, ingredients, steps — whatever you've got. We'll tidy it up."
-                  className="w-full resize-y rounded-xl border border-white/70 bg-white/60 px-4 py-3 text-base outline-none placeholder:text-slate-body/50 focus:border-brand/40 focus:bg-white/80"
+                  className={`${fieldClass} resize-y`}
                 />
-                <button
-                  type="button"
-                  onClick={startParsing}
-                  disabled={!canParse || loading}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl px-5 py-3 font-display text-sm font-semibold text-primary-foreground shadow-lg transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50"
-                  style={{
-                    background:
-                      "linear-gradient(135deg, var(--brand), var(--brand-deep))",
-                  }}
+                <PrimaryButton
+                  onClick={parseManualText}
+                  disabled={!canParseText || loading || saving}
                 >
-                  <span aria-hidden="true">✨</span> Parse Recipe with AI
-                </button>
+                  {loading ? "Parsing…" : "Parse Recipe with AI"}
+                </PrimaryButton>
               </div>
             )}
 
@@ -217,7 +323,7 @@ export default function AddRecipe() {
               {loading ? (
                 <div className="flex items-center gap-3" role="status">
                   <span
-                    className="size-5 shrink-0 rounded-full border-2 border-brand/30 border-t-brand animate-spin"
+                    className="size-5 shrink-0 animate-spin rounded-full border-2 border-brand/30 border-t-brand"
                     aria-hidden="true"
                   />
                   <span className="text-sm font-medium text-ink">
@@ -238,9 +344,87 @@ export default function AddRecipe() {
               <p className="mt-2 pl-8 text-xs text-slate-body">
                 {loading
                   ? "Hang tight — pulling the title, ingredients, steps, and prep time."
-                  : "Press Parse Recipe with AI to start extraction."}
+                  : "Press Import Recipe to start extraction."}
               </p>
             </div>
+
+            {error && (
+              <p className="mt-4 text-sm font-medium text-red-700" role="alert">
+                {error}
+              </p>
+            )}
+
+            {reviewing && (
+              <form onSubmit={onSave} className="mt-6 space-y-4">
+                <div>
+                  <h2 className="font-display text-lg font-semibold">Review recipe</h2>
+                  <p className="mt-1 text-xs text-slate-body">
+                    Edit anything that looks off, then save it to your vault.
+                  </p>
+                </div>
+
+                <Field label="Title" htmlFor="recipe-title">
+                  <input
+                    id="recipe-title"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    required
+                    className={fieldClass}
+                  />
+                </Field>
+
+                <Field label="Ingredients" htmlFor="recipe-ingredients">
+                  <textarea
+                    id="recipe-ingredients"
+                    value={ingredients}
+                    onChange={(e) => setIngredients(e.target.value)}
+                    rows={6}
+                    className={`${fieldClass} resize-y`}
+                  />
+                  <p className="text-xs text-slate-body">One ingredient per line.</p>
+                </Field>
+
+                <Field label="Instructions" htmlFor="recipe-instructions">
+                  <textarea
+                    id="recipe-instructions"
+                    value={instructions}
+                    onChange={(e) => setInstructions(e.target.value)}
+                    rows={6}
+                    className={`${fieldClass} resize-y`}
+                  />
+                  <p className="text-xs text-slate-body">One step per line.</p>
+                </Field>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field label="Prep Time" htmlFor="recipe-prep-time">
+                    <input
+                      id="recipe-prep-time"
+                      value={prepTime}
+                      onChange={(e) => setPrepTime(e.target.value)}
+                      className={fieldClass}
+                    />
+                  </Field>
+                  <Field label="Servings" htmlFor="recipe-servings">
+                    <input
+                      id="recipe-servings"
+                      value={servings}
+                      onChange={(e) => setServings(e.target.value)}
+                      className={fieldClass}
+                    />
+                  </Field>
+                </div>
+
+                <PrimaryButton type="submit" disabled={saving || loading || title.trim().length === 0}>
+                  {saving ? "Saving…" : "Save Recipe"}
+                </PrimaryButton>
+
+                {saved && (
+                  <p className="text-sm font-medium text-brand" role="status">
+                    Recipe saved to your vault.
+                  </p>
+                )}
+              </form>
+            )}
           </div>
         </div>
 
@@ -250,5 +434,57 @@ export default function AddRecipe() {
         </p>
       </main>
     </div>
+  );
+}
+
+function linesFrom(value: string) {
+  return value
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+function Field({
+  label,
+  htmlFor,
+  children,
+}: {
+  label: string;
+  htmlFor: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="space-y-2">
+      <label htmlFor={htmlFor} className="block text-sm font-semibold text-ink">
+        {label}
+      </label>
+      {children}
+    </div>
+  );
+}
+
+function PrimaryButton({
+  children,
+  disabled,
+  onClick,
+  type = "button",
+}: {
+  children: React.ReactNode;
+  disabled?: boolean;
+  onClick?: () => void;
+  type?: "button" | "submit";
+}) {
+  return (
+    <button
+      type={type}
+      onClick={onClick}
+      disabled={disabled}
+      className="flex w-full items-center justify-center gap-2 rounded-xl px-5 py-3 font-display text-sm font-semibold text-primary-foreground shadow-lg transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50"
+      style={{
+        background: "linear-gradient(135deg, var(--brand), var(--brand-deep))",
+      }}
+    >
+      <span aria-hidden="true">✨</span> {children}
+    </button>
   );
 }
