@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 export const metadata: Metadata = {
   title: "Weekly Meal Planner",
   description:
-    "Plan seven days of meals from your recipe vault, then generate a nutrition report.",
+    "Plan Monday through Sunday lunches and dinners from your saved recipes.",
 };
 
 export default function MealPlannerLayout({

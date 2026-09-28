@@ -1,78 +1,111 @@
 "use client";
 
+import { listRecipes, type LibraryRecipe } from "@/app/recipes/actions";
+import {
+  clearMealPlan,
+  listMealPlans,
+  saveMealPlan,
+  type MealPlanSlot,
+} from "@/app/meal-planner/actions";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
-type Recipe = { id: string; title: string; image: string };
+const DAYS = [
+  { key: "monday", label: "Monday", short: "Mon" },
+  { key: "tuesday", label: "Tuesday", short: "Tue" },
+  { key: "wednesday", label: "Wednesday", short: "Wed" },
+  { key: "thursday", label: "Thursday", short: "Thu" },
+  { key: "friday", label: "Friday", short: "Fri" },
+  { key: "saturday", label: "Saturday", short: "Sat" },
+  { key: "sunday", label: "Sunday", short: "Sun" },
+] as const;
 
-const RECIPES: Recipe[] = [
-  { id: "salmon", title: "Lemony Herb Salmon", image: "/assets/recipe-salmon.jpg" },
-  {
-    id: "caprese",
-    title: "Heirloom Tomato Caprese",
-    image: "/assets/recipe-caprese.jpg",
-  },
-  {
-    id: "lentil",
-    title: "Slow-Simmered Lentil Stew",
-    image: "/assets/recipe-lentil.jpg",
-  },
-  {
-    id: "pancakes",
-    title: "Weekend Buttermilk Pancakes",
-    image: "/assets/recipe-pancakes.jpg",
-  },
-  {
-    id: "chicken",
-    title: "Charred Pepper Chicken",
-    image: "/assets/recipe-chicken.jpg",
-  },
-  {
-    id: "focaccia",
-    title: "Rosemary Sea-Salt Focaccia",
-    image: "/assets/recipe-focaccia.jpg",
-  },
-];
+const MEALS = [
+  { key: "lunch", label: "Lunch" },
+  { key: "dinner", label: "Dinner" },
+] as const;
 
-const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
-const FULL_DAYS: Record<(typeof DAYS)[number], string> = {
-  Mon: "Monday",
-  Tue: "Tuesday",
-  Wed: "Wednesday",
-  Thu: "Thursday",
-  Fri: "Friday",
-  Sat: "Saturday",
-  Sun: "Sunday",
-};
+function slotKey(day: string, meal: string) {
+  return `${day}:${meal}`;
+}
 
 export default function MealPlanner() {
-  const [assignments, setAssignments] = useState<(string | null)[]>([
-    "salmon",
-    null,
-    "chicken",
-    null,
-    "lentil",
-    "pancakes",
-    null,
-  ]);
-  const [openPicker, setOpenPicker] = useState<number | null>(null);
-  const [reportLoading, setReportLoading] = useState(false);
+  const [recipes, setRecipes] = useState<LibraryRecipe[]>([]);
+  const [plans, setPlans] = useState<MealPlanSlot[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [busySlot, setBusySlot] = useState<string | null>(null);
 
-  function assign(dayIdx: number, recipeId: string) {
-    setAssignments((prev) => prev.map((v, i) => (i === dayIdx ? recipeId : v)));
-    setOpenPicker(null);
+  useEffect(() => {
+    let active = true;
+
+    Promise.all([listRecipes(), listMealPlans()]).then(([recipeResult, planResult]) => {
+      if (!active) return;
+      setRecipes(recipeResult.recipes);
+      setPlans(planResult.plans);
+      setError(recipeResult.error ?? planResult.error ?? null);
+      setLoading(false);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  function planFor(day: string, meal: string) {
+    return plans.find((plan) => plan.dayOfWeek === day && plan.mealType === meal) ?? null;
   }
 
-  function clear(dayIdx: number) {
-    setAssignments((prev) => prev.map((v, i) => (i === dayIdx ? null : v)));
+  async function assign(day: string, meal: string, recipeId: string) {
+    const key = slotKey(day, meal);
+    if (!recipeId) {
+      await clear(day, meal);
+      return;
+    }
+
+    const recipe = recipes.find((item) => item.id === recipeId);
+    if (!recipe) return;
+
+    setBusySlot(key);
+    setError(null);
+    const result = await saveMealPlan({ dayOfWeek: day, mealType: meal, recipeId });
+    if (result.error || !result.id) {
+      setError(result.error ?? "Could not save that meal.");
+      setBusySlot(null);
+      return;
+    }
+
+    setPlans((current) => {
+      const next = current.filter((plan) => !(plan.dayOfWeek === day && plan.mealType === meal));
+      next.push({
+        id: result.id!,
+        dayOfWeek: day as MealPlanSlot["dayOfWeek"],
+        mealType: meal as MealPlanSlot["mealType"],
+        recipeId,
+        recipeTitle: recipe.title,
+      });
+      return next;
+    });
+    setBusySlot(null);
   }
 
-  function generateReport() {
-    setReportLoading(true);
-    setTimeout(() => setReportLoading(false), 3200);
+  async function clear(day: string, meal: string) {
+    const key = slotKey(day, meal);
+    setBusySlot(key);
+    setError(null);
+    const result = await clearMealPlan({ dayOfWeek: day, mealType: meal });
+    if (result.error) {
+      setError(result.error);
+      setBusySlot(null);
+      return;
+    }
+    setPlans((current) =>
+      current.filter((plan) => !(plan.dayOfWeek === day && plan.mealType === meal)),
+    );
+    setBusySlot(null);
   }
 
-  const plannedCount = assignments.filter(Boolean).length;
+  const plannedCount = plans.length;
 
   return (
     <div className="min-h-screen w-full bg-ice text-ink antialiased">
@@ -89,162 +122,106 @@ export default function MealPlanner() {
         className="pointer-events-none fixed bottom-10 left-1/3 size-72 rounded-full bg-aurora-rose/30 blur-3xl"
       />
 
-      <main className="relative z-10 mx-auto max-w-4xl px-4 py-10 sm:px-6">
+      <main className="relative z-10 mx-auto max-w-7xl px-4 py-10 sm:px-6">
         <Link
           href="/"
           className="mb-6 inline-flex items-center gap-1.5 text-sm font-medium text-slate-body transition-colors hover:text-brand"
         >
-          <span aria-hidden="true">←</span> Back to vault
+          <span aria-hidden="true">←</span> Back to overview
         </Link>
 
-        <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <h1 className="font-display text-3xl font-bold tracking-tight sm:text-4xl">
-              Weekly meal planner
-            </h1>
-            <p className="mt-2 text-sm text-slate-body">
-              {plannedCount} of 7 days planned · assign a meal to each day.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={generateReport}
-            disabled={reportLoading}
-            className="flex items-center justify-center gap-2 rounded-xl px-5 py-3 font-display text-sm font-semibold text-primary-foreground shadow-lg transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-60"
-            style={{
-              background:
-                "linear-gradient(135deg, var(--brand), var(--brand-deep))",
-            }}
-          >
-            <span aria-hidden="true">{reportLoading ? "⏳" : "✨"}</span>
-            {reportLoading ? "Generating…" : "Generate Nutrition Report"}
-          </button>
+        <div className="mb-8">
+          <h1 className="font-display text-3xl font-bold tracking-tight sm:text-4xl">
+            Weekly meal planner
+          </h1>
+          <p className="mt-2 text-sm text-slate-body">
+            {loading
+              ? "Loading your week…"
+              : `${plannedCount} of ${DAYS.length * MEALS.length} meals planned · Monday through Sunday.`}
+          </p>
         </div>
 
-        {reportLoading && (
-          <div className="prism mb-6 flex items-center gap-3 rounded-2xl px-4 py-4">
-            <span
-              className="size-5 shrink-0 rounded-full border-2 border-brand/30 border-t-brand animate-spin"
-              aria-hidden="true"
-            />
-            <span className="text-sm font-medium text-ink">
-              Compiling your weekly nutrition report…
-            </span>
+        {error && (
+          <p className="mb-4 text-sm font-medium text-red-700" role="alert">
+            {error}
+          </p>
+        )}
+
+        {loading ? (
+          <p className="text-sm text-slate-body" role="status">
+            Loading the planner…
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
+            {DAYS.map((day) => (
+              <section key={day.key} className="prism flex flex-col rounded-2xl p-3">
+                <div className="mb-3 flex items-center gap-2">
+                  <span className="grid size-8 place-items-center rounded-lg bg-brand/10 font-display text-[11px] font-bold text-brand">
+                    {day.short}
+                  </span>
+                  <h2 className="font-display text-sm font-bold tracking-tight">{day.label}</h2>
+                </div>
+                <div className="flex flex-1 flex-col gap-3">
+                  {MEALS.map((meal) => {
+                    const plan = planFor(day.key, meal.key);
+                    const key = slotKey(day.key, meal.key);
+                    return (
+                      <div key={meal.key} className="rounded-xl bg-white/50 p-3">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-body/70">
+                          {meal.label}
+                        </p>
+                        <label className="mt-2 block text-xs font-medium text-slate-body" htmlFor={key}>
+                          Assign a recipe
+                        </label>
+                        <select
+                          id={key}
+                          value={plan?.recipeId ?? ""}
+                          disabled={busySlot === key || recipes.length === 0}
+                          onChange={(event) => assign(day.key, meal.key, event.target.value)}
+                          className="mt-1 w-full rounded-lg border border-white/70 bg-white/80 px-2 py-2 text-sm outline-none focus:border-brand/40 disabled:opacity-60"
+                        >
+                          <option value="">Choose a recipe</option>
+                          {recipes.map((recipe) => (
+                            <option key={recipe.id} value={recipe.id}>
+                              {recipe.title}
+                            </option>
+                          ))}
+                        </select>
+                        {plan && (
+                          <div className="mt-2 flex items-center justify-between gap-2">
+                            <Link
+                              href={`/recipes/${plan.recipeId}`}
+                              className="text-xs font-semibold text-brand hover:underline"
+                            >
+                              Open recipe
+                            </Link>
+                            <button
+                              type="button"
+                              onClick={() => clear(day.key, meal.key)}
+                              disabled={busySlot === key}
+                              className="text-xs font-medium text-slate-body hover:text-brand disabled:opacity-50"
+                            >
+                              Clear
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            ))}
           </div>
         )}
 
-        <div className="space-y-4">
-          {DAYS.map((day, i) => {
-            const recipeId = assignments[i];
-            const recipe = recipeId
-              ? RECIPES.find((r) => r.id === recipeId)
-              : null;
-            return (
-              <section key={day} className="prism rounded-2xl p-4 sm:p-5">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <span className="grid size-9 place-items-center rounded-xl bg-brand/10 font-display text-xs font-bold text-brand">
-                      {day}
-                    </span>
-                    <h2 className="font-display text-base font-bold tracking-tight">
-                      {FULL_DAYS[day]}
-                    </h2>
-                  </div>
-                  {recipe && (
-                    <button
-                      type="button"
-                      onClick={() => clear(i)}
-                      className="text-xs font-medium text-slate-body/70 transition-colors hover:text-brand"
-                    >
-                      Clear
-                    </button>
-                  )}
-                </div>
-
-                <div className="mt-4">
-                  {recipe ? (
-                    <div className="flex items-center gap-4 rounded-xl bg-white/50 p-3">
-                      <img
-                        src={recipe.image}
-                        alt={recipe.title}
-                        width={120}
-                        height={90}
-                        className="size-20 shrink-0 rounded-lg object-cover sm:size-24"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <h3 className="font-display text-base font-semibold tracking-tight">
-                          {recipe.title}
-                        </h3>
-                        <p className="mt-0.5 text-xs text-slate-body">
-                          Planned for {FULL_DAYS[day].toLowerCase()}
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => setOpenPicker(i)}
-                          className="mt-2 text-xs font-semibold text-brand hover:underline"
-                        >
-                          Swap meal
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setOpenPicker(i === openPicker ? null : i)}
-                      className="flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-brand/30 bg-white/30 px-4 py-6 text-center transition-colors hover:border-brand/60 hover:bg-white/50"
-                    >
-                      <span
-                        className="grid size-7 place-items-center rounded-full bg-brand/10 text-sm font-bold text-brand"
-                        aria-hidden="true"
-                      >
-                        +
-                      </span>
-                      <span className="text-sm font-semibold text-slate-body">
-                        Assign Meal
-                      </span>
-                    </button>
-                  )}
-
-                  {openPicker === i && (
-                    <div className="prism mt-3 rounded-2xl p-3">
-                      <p className="px-1 pb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-body/70">
-                        Choose a recipe
-                      </p>
-                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                        {RECIPES.map((r) => (
-                          <button
-                            key={r.id}
-                            type="button"
-                            onClick={() => assign(i, r.id)}
-                            className="flex items-center gap-2 rounded-lg border border-white/70 bg-white/60 p-2 text-left transition-colors hover:bg-white/80"
-                          >
-                            <img
-                              src={r.image}
-                              alt={r.title}
-                              width={40}
-                              height={40}
-                              className="size-10 shrink-0 rounded-md object-cover"
-                            />
-                            <span className="line-clamp-2 text-xs font-medium">
-                              {r.title}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setOpenPicker(null)}
-                        className="mt-2 w-full rounded-lg py-2 text-xs font-medium text-slate-body hover:text-brand"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </section>
-            );
-          })}
-        </div>
+        {!loading && recipes.length === 0 && (
+          <p className="mt-6 text-sm text-slate-body">
+            Save a recipe first, then assign it to lunch or dinner.{" "}
+            <Link href="/add-recipe" className="font-semibold text-brand hover:underline">
+              Add a recipe
+            </Link>
+          </p>
+        )}
       </main>
     </div>
   );

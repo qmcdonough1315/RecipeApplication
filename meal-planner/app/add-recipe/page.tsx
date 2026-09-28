@@ -18,9 +18,11 @@ type ParsedRecipe = {
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "url", label: "Paste URL" },
-  { id: "upload", label: "Upload Image" },
+  { id: "upload", label: "Upload Photo" },
   { id: "manual", label: "Manual Text" },
 ];
+
+const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
 
 const fieldClass =
   "w-full rounded-xl border border-white/70 bg-white/60 px-4 py-3 text-base outline-none placeholder:text-slate-body/50 focus:border-brand/40 focus:bg-white/80";
@@ -39,7 +41,7 @@ export default function AddRecipe() {
   const [instructions, setInstructions] = useState("");
   const [prepTime, setPrepTime] = useState("");
   const [servings, setServings] = useState("");
-  const [fileName, setFileName] = useState<string | null>(null);
+  const [photo, setPhoto] = useState<File | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const canImportUrl = url.trim().length > 0;
@@ -47,8 +49,21 @@ export default function AddRecipe() {
 
   function onDrop(e: React.DragEvent) {
     e.preventDefault();
-    const f = e.dataTransfer.files?.[0];
-    if (f) setFileName(f.name);
+    const file = e.dataTransfer.files?.[0];
+    if (file) choosePhoto(file);
+  }
+
+  function choosePhoto(file: File) {
+    if (!file.type.startsWith("image/")) {
+      setError("Choose a photo of a recipe card or cookbook page.");
+      return;
+    }
+    if (file.size > MAX_PHOTO_BYTES) {
+      setError("Photo must be 8MB or smaller.");
+      return;
+    }
+    setError(null);
+    setPhoto(file);
   }
 
   async function importRecipe() {
@@ -75,6 +90,39 @@ export default function AddRecipe() {
       fillReview(data);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Could not import that recipe.";
+      setError(message);
+      toast.error(message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function parsePhoto() {
+    if (!photo) return;
+    setLoading(true);
+    setError(null);
+    setSaved(false);
+
+    try {
+      const form = new FormData();
+      form.append("image", photo);
+      const response = await fetch("/api/parse-recipe", {
+        method: "POST",
+        body: form,
+      });
+      const data: ParsedRecipe | { error?: string } = await response.json();
+
+      if (!response.ok || !("title" in data)) {
+        const message =
+          "error" in data && data.error
+            ? data.error
+            : "Could not read that photo.";
+        throw new Error(message);
+      }
+
+      fillReview(data);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Could not read that photo.";
       setError(message);
       toast.error(message);
     } finally {
@@ -266,10 +314,10 @@ export default function AddRecipe() {
                     📷
                   </span>
                   <span className="text-sm font-semibold text-ink">
-                    {fileName ?? "Drag & drop cookbook photos"}
+                    {photo?.name ?? "Upload Photo of Recipe"}
                   </span>
                   <span className="text-xs text-slate-body">
-                    or click to browse · JPG, PNG, HEIC up to 10MB
+                    or click to browse · JPG, PNG, WEBP, HEIC up to 8MB
                   </span>
                   <input
                     ref={fileInputRef}
@@ -278,18 +326,16 @@ export default function AddRecipe() {
                     accept="image/*"
                     className="hidden"
                     onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) setFileName(f.name);
+                      const file = e.target.files?.[0];
+                      if (file) choosePhoto(file);
                     }}
                   />
                 </button>
                 <PrimaryButton
-                  onClick={() => {
-                    setError("Photo import isn't available yet. Paste a recipe link instead.");
-                  }}
-                  disabled={!fileName || loading || saving}
+                  onClick={parsePhoto}
+                  disabled={!photo || loading || saving}
                 >
-                  Parse Recipe with AI
+                  {loading ? "Reading photo…" : "Upload Photo of Recipe"}
                 </PrimaryButton>
               </div>
             )}

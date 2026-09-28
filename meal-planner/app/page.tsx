@@ -1,6 +1,7 @@
 "use client";
 
 import { listRecipes, type LibraryRecipe } from "@/app/recipes/actions";
+import { matchesRecipeQuery } from "@/lib/recipe-search";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
@@ -25,15 +26,10 @@ export default function RecipeVault() {
     };
   }, []);
 
-  const visibleRecipes = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return recipes;
-    return recipes.filter(
-      (recipe) =>
-        recipe.title.toLowerCase().includes(q) ||
-        recipe.preview.toLowerCase().includes(q),
-    );
-  }, [query, recipes]);
+  const visibleRecipes = useMemo(
+    () => recipes.filter((recipe) => matchesRecipeQuery(recipe, query)),
+    [query, recipes],
+  );
 
   return (
     <div className="min-h-screen w-full bg-ice text-ink antialiased">
@@ -77,7 +73,7 @@ export default function RecipeVault() {
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search saved recipes…"
+              placeholder="Search titles or ingredients, like eggplant…"
               className="w-full rounded-xl border border-white/70 bg-white/60 py-2.5 pl-9 pr-3 text-sm outline-none placeholder:text-slate-body/50 focus:border-brand/40 focus:bg-white/80"
             />
           </div>

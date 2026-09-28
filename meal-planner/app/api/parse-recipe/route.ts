@@ -1,4 +1,4 @@
-import { GoogleGenAI } from "@google/genai";
+import { createPartFromBase64, createUserContent, GoogleGenAI } from "@google/genai";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -6,7 +6,17 @@ export const runtime = "nodejs";
 
 const MAX_TEXT_CHARS = 50_000;
 const MAX_PAGE_CHARS = 24_000;
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 12_000;
+
+const ALLOWED_IMAGE_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "image/heic",
+  "image/heif",
+]);
 
 const parsedRecipeSchema = z.object({
   title: z.string().trim().min(1),
@@ -61,7 +71,18 @@ class ParseRecipeError extends Error {
 
 export async function POST(request: Request) {
   try {
+    const contentType = request.headers.get("content-type") ?? "";
+    if (contentType.includes("multipart/form-data")) {
+      const recipe = await parseWithGemini(await imageContentFromForm(await request.formData()));
+      return NextResponse.json(recipe);
+    }
+
     const input = readInput(await readJson(request));
+    if (input.image) {
+      const recipe = await parseWithGemini(imageContent(input.image));
+      return NextResponse.json(recipe);
+    }
+
     const source = await buildSource(input);
     const recipe = await parseWithGemini(source);
     return NextResponse.json(recipe);
@@ -71,9 +92,14 @@ export async function POST(request: Request) {
     }
 
     console.error("parse-recipe failed", error);
+    const busy = error instanceof Error && /high demand|UNAVAILABLE/i.test(error.message);
     return NextResponse.json(
-      { error: "Failed to parse the recipe." },
-      { status: 500 },
+      {
+        error: busy
+          ? "The recipe model is busy right now. Try again in a moment."
+          : "Failed to parse the recipe.",
+      },
+      { status: busy ? 503 : 500 },
     );
   }
 }
@@ -86,7 +112,11 @@ async function readJson(request: Request): Promise<unknown> {
   }
 }
 
-function readInput(body: unknown): { text?: string; url?: string } {
+function readInput(body: unknown): {
+  text?: string;
+  url?: string;
+  image?: { data: string; mimeType: string };
+} {
   if (!body || typeof body !== "object") {
     throw new ParseRecipeError("Request body must be a JSON object.", 400);
   }
@@ -94,9 +124,16 @@ function readInput(body: unknown): { text?: string; url?: string } {
   const record = body as Record<string, unknown>;
   const text = typeof record.text === "string" ? record.text.trim() : "";
   const url = typeof record.url === "string" ? record.url.trim() : "";
+  const imageValue =
+    typeof record.imageBase64 === "string"
+      ? record.imageBase64.trim()
+      : typeof record.image === "string"
+        ? record.image.trim()
+        : "";
+  const mimeHint = typeof record.mimeType === "string" ? record.mimeType : undefined;
 
-  if (!text && !url) {
-    throw new ParseRecipeError("Provide recipe text or a recipe URL.", 400);
+  if (!text && !url && !imageValue) {
+    throw new ParseRecipeError("Provide recipe text, a recipe URL, or a photo.", 400);
   }
 
   if (text.length > MAX_TEXT_CHARS) {
@@ -106,7 +143,54 @@ function readInput(body: unknown): { text?: string; url?: string } {
   return {
     text: text || undefined,
     url: url || undefined,
+    image: imageValue ? decodeImage(imageValue, mimeHint) : undefined,
   };
+}
+
+async function imageContentFromForm(form: FormData) {
+  const entry = form.get("image") ?? form.get("file");
+  if (!(entry instanceof File)) {
+    throw new ParseRecipeError("Upload a recipe photo.", 400);
+  }
+  if (entry.size > MAX_IMAGE_BYTES) {
+    throw new ParseRecipeError("Photo must be 8MB or smaller.", 413);
+  }
+
+  const mimeType = normalizeImageType(entry.type || "image/jpeg");
+  const data = Buffer.from(await entry.arrayBuffer()).toString("base64");
+  return imageContent({ data, mimeType });
+}
+
+function imageContent(image: { data: string; mimeType: string }) {
+  return createUserContent([
+    "Extract the single recipe visible in this photo of a recipe card or cookbook page.",
+    createPartFromBase64(image.data, image.mimeType),
+  ]);
+}
+
+function decodeImage(value: string, mimeHint?: string) {
+  const dataUrl = value.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/);
+  const mimeType = normalizeImageType(dataUrl?.[1] ?? mimeHint ?? "");
+  const data = (dataUrl?.[2] ?? value).replace(/\s/g, "");
+
+  if (!data || !/^[A-Za-z0-9+/=]+$/.test(data)) {
+    throw new ParseRecipeError("Recipe photo must be base64 image data.", 400);
+  }
+
+  const bytes = Buffer.from(data, "base64").length;
+  if (bytes > MAX_IMAGE_BYTES) {
+    throw new ParseRecipeError("Photo must be 8MB or smaller.", 413);
+  }
+
+  return { data, mimeType };
+}
+
+function normalizeImageType(mimeType: string) {
+  const normalized = mimeType.toLowerCase() === "image/jpg" ? "image/jpeg" : mimeType.toLowerCase();
+  if (!ALLOWED_IMAGE_TYPES.has(normalized)) {
+    throw new ParseRecipeError("Upload a JPEG, PNG, WebP, GIF, or HEIC photo.", 400);
+  }
+  return normalized;
 }
 
 async function buildSource(input: { text?: string; url?: string }) {
@@ -124,7 +208,7 @@ async function buildSource(input: { text?: string; url?: string }) {
   return parts.join("\n\n");
 }
 
-async function parseWithGemini(source: string) {
+async function parseWithGemini(contents: string | ReturnType<typeof createUserContent>) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     throw new ParseRecipeError("GEMINI_API_KEY is not configured.", 500);
@@ -133,7 +217,7 @@ async function parseWithGemini(source: string) {
   const ai = new GoogleGenAI({ apiKey });
   const response = await ai.models.generateContent({
     model: "gemini-3.5-flash-lite",
-    contents: source,
+    contents,
     config: {
       systemInstruction: SYSTEM_INSTRUCTION,
       temperature: 0.1,

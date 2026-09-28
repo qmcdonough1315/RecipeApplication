@@ -1,15 +1,22 @@
 "use client";
 
 import { deleteRecipe, listRecipes, type LibraryRecipe } from "@/app/recipes/actions";
+import { matchesRecipeQuery } from "@/lib/recipe-search";
 import { Trash2 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 export default function RecipesPage() {
   const [recipes, setRecipes] = useState<LibraryRecipe[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+
+  const visibleRecipes = useMemo(
+    () => recipes.filter((recipe) => matchesRecipeQuery(recipe, query)),
+    [query, recipes],
+  );
 
   useEffect(() => {
     let active = true;
@@ -71,6 +78,13 @@ export default function RecipesPage() {
             <p className="mt-2 text-sm text-slate-body">
               Everything you&apos;ve saved to the vault.
             </p>
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search titles or ingredients, like eggplant…"
+              className="mt-4 w-full rounded-xl border border-white/70 bg-white/60 px-4 py-2.5 text-sm outline-none placeholder:text-slate-body/50 focus:border-brand/40 focus:bg-white/80"
+            />
           </div>
           <Link
             href="/add-recipe"
@@ -93,22 +107,28 @@ export default function RecipesPage() {
           <p className="text-sm text-slate-body" role="status">
             Loading recipes…
           </p>
-        ) : recipes.length === 0 ? (
+        ) : visibleRecipes.length === 0 ? (
           <div className="prism rounded-2xl px-6 py-16 text-center">
-            <p className="font-display text-lg font-semibold">No saved recipes yet</p>
-            <p className="mt-1 text-sm text-slate-body">
-              Import one and it will show up here.
+            <p className="font-display text-lg font-semibold">
+              {recipes.length === 0 ? "No saved recipes yet" : "No recipes match"}
             </p>
-            <Link
-              href="/add-recipe"
-              className="mt-4 inline-flex text-sm font-semibold text-brand hover:underline"
-            >
-              Add a recipe
-            </Link>
+            <p className="mt-1 text-sm text-slate-body">
+              {recipes.length === 0
+                ? "Import one and it will show up here."
+                : "Try a different title or ingredient."}
+            </p>
+            {recipes.length === 0 && (
+              <Link
+                href="/add-recipe"
+                className="mt-4 inline-flex text-sm font-semibold text-brand hover:underline"
+              >
+                Add a recipe
+              </Link>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            {recipes.map((recipe) => (
+            {visibleRecipes.map((recipe) => (
               <article key={recipe.id} className="prism flex flex-col rounded-2xl p-5">
                 <div className="flex items-start justify-between gap-3">
                   <h2 className="font-display text-lg font-bold tracking-tight">

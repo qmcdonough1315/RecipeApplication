@@ -7,6 +7,7 @@ export type LibraryRecipe = {
   title: string;
   prepTime: string;
   servings: string;
+  ingredients: string[];
   preview: string;
 };
 
@@ -38,6 +39,7 @@ export async function listRecipes(): Promise<{ recipes: LibraryRecipe[]; error?:
         title: row.title?.trim() || "Untitled recipe",
         prepTime: prepTimeFrom(row.description),
         servings: servingsFrom(row.description),
+        ingredients: linesOf(row.ingredients),
         preview: previewFrom(row.ingredients, row.instructions),
       })),
     };
