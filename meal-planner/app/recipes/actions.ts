@@ -6,7 +6,18 @@ export type LibraryRecipe = {
   id: string;
   title: string;
   prepTime: string;
+  servings: string;
   preview: string;
+};
+
+export type RecipeRecord = {
+  id: string;
+  title: string;
+  prepTime: string;
+  servings: string;
+  ingredients: string[];
+  instructions: string[];
+  sourceUrl: string | null;
 };
 
 export async function listRecipes(): Promise<{ recipes: LibraryRecipe[]; error?: string }> {
@@ -26,6 +37,7 @@ export async function listRecipes(): Promise<{ recipes: LibraryRecipe[]; error?:
         id: String(row.id),
         title: row.title?.trim() || "Untitled recipe",
         prepTime: prepTimeFrom(row.description),
+        servings: servingsFrom(row.description),
         preview: previewFrom(row.ingredients, row.instructions),
       })),
     };
@@ -33,6 +45,48 @@ export async function listRecipes(): Promise<{ recipes: LibraryRecipe[]; error?:
     return {
       recipes: [],
       error: error instanceof Error ? error.message : "Could not load recipes.",
+    };
+  }
+}
+
+export async function getRecipe(
+  id: string,
+): Promise<{ recipe: RecipeRecord | null; error?: string }> {
+  if (!id) {
+    return { recipe: null, error: "A recipe id is required." };
+  }
+
+  try {
+    const supabase = createClient();
+    const { data, error } = await supabase
+      .from("recipes")
+      .select("id, title, ingredients, instructions, description, source_url")
+      .eq("id", id)
+      .maybeSingle();
+
+    if (error) {
+      return { recipe: null, error: error.message };
+    }
+
+    if (!data) {
+      return { recipe: null };
+    }
+
+    return {
+      recipe: {
+        id: String(data.id),
+        title: data.title?.trim() || "Untitled recipe",
+        prepTime: prepTimeFrom(data.description),
+        servings: servingsFrom(data.description),
+        ingredients: linesOf(data.ingredients),
+        instructions: linesOf(data.instructions),
+        sourceUrl: data.source_url ?? null,
+      },
+    };
+  } catch (error) {
+    return {
+      recipe: null,
+      error: error instanceof Error ? error.message : "Could not load that recipe.",
     };
   }
 }
@@ -60,7 +114,12 @@ export async function deleteRecipe(recipeId: string) {
 
 function prepTimeFrom(description: string | null) {
   const match = description?.match(/^Prep time:\s*(.+)$/m);
-  return match?.[1]?.trim() || "Prep time not set";
+  return match?.[1]?.trim() || "Not set";
+}
+
+function servingsFrom(description: string | null) {
+  const match = description?.match(/^Servings:\s*(.+)$/m);
+  return match?.[1]?.trim() || "Not set";
 }
 
 function previewFrom(ingredients: unknown, instructions: unknown) {
