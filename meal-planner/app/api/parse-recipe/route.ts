@@ -216,7 +216,7 @@ async function parseWithGemini(contents: string | ReturnType<typeof createUserCo
 
   const ai = new GoogleGenAI({ apiKey });
   const response = await ai.models.generateContent({
-    model: "gemini-3.6-flash",
+    model: "gemini-3.5-flash",
     contents,
     config: {
       systemInstruction: SYSTEM_INSTRUCTION,
