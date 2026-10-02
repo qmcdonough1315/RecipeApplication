@@ -14,6 +14,8 @@ type ParsedRecipe = {
   instructions: string[];
   prepTime: string | number;
   servings: string | number;
+  source?: string;
+  sourceUrl?: string;
 };
 
 const TABS: { id: Tab; label: string }[] = [
@@ -41,6 +43,7 @@ export default function AddRecipe() {
   const [instructions, setInstructions] = useState("");
   const [prepTime, setPrepTime] = useState("");
   const [servings, setServings] = useState("");
+  const [source, setSource] = useState("");
   const [photo, setPhoto] = useState<File | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -167,6 +170,8 @@ export default function AddRecipe() {
     setInstructions(recipe.instructions.join("\n"));
     setPrepTime(recipe.prepTime == null ? "" : String(recipe.prepTime));
     setServings(recipe.servings == null ? "" : String(recipe.servings));
+    setSource(recipe.source ?? "");
+    if (recipe.sourceUrl) setUrl(recipe.sourceUrl);
     setReviewing(true);
   }
 
@@ -181,6 +186,7 @@ export default function AddRecipe() {
         title,
         ingredients: linesFrom(ingredients),
         instructions: linesFrom(instructions),
+        source,
         sourceUrl: url,
         prepTime,
         servings,
@@ -439,6 +445,16 @@ export default function AddRecipe() {
                     className={`${fieldClass} resize-y`}
                   />
                   <p className="text-xs text-slate-body">One step per line.</p>
+                </Field>
+
+                <Field label="Source" htmlFor="recipe-source">
+                  <input
+                    id="recipe-source"
+                    value={source}
+                    onChange={(e) => setSource(e.target.value)}
+                    placeholder="New York Times Cooking, a cookbook, or a site name"
+                    className={fieldClass}
+                  />
                 </Field>
 
                 <div className="grid gap-4 sm:grid-cols-2">

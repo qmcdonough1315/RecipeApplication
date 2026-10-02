@@ -9,6 +9,8 @@ export type LibraryRecipe = {
   servings: string;
   ingredients: string[];
   preview: string;
+  source: string | null;
+  sourceUrl: string | null;
 };
 
 export type RecipeRecord = {
@@ -18,20 +20,31 @@ export type RecipeRecord = {
   servings: string;
   ingredients: string[];
   instructions: string[];
+  source: string | null;
   sourceUrl: string | null;
 };
 
 export async function listRecipes(): Promise<{ recipes: LibraryRecipe[]; error?: string }> {
   try {
     const supabase = createClient();
-    const { data, error } = await supabase
+    const listed = await supabase
       .from("recipes")
-      .select("id, title, ingredients, instructions, description, created_at")
+      .select("id, title, ingredients, instructions, description, source_name, source_url, created_at")
       .order("created_at", { ascending: false });
 
-    if (error) {
-      return { recipes: [], error: error.message };
+    const fallback =
+      listed.error && missingSourceColumn(listed.error.message)
+        ? await supabase
+            .from("recipes")
+            .select("id, title, ingredients, instructions, description, source_url, created_at")
+            .order("created_at", { ascending: false })
+        : listed;
+
+    if (fallback.error) {
+      return { recipes: [], error: fallback.error.message };
     }
+
+    const data = fallback.data;
 
     return {
       recipes: (data ?? []).map((row) => ({
@@ -41,6 +54,8 @@ export async function listRecipes(): Promise<{ recipes: LibraryRecipe[]; error?:
         servings: servingsFrom(row.description),
         ingredients: linesOf(row.ingredients),
         preview: previewFrom(row.ingredients, row.instructions),
+        source: textOrNull("source_name" in row ? row.source_name : null),
+        sourceUrl: textOrNull(row.source_url),
       })),
     };
   } catch (error) {
@@ -60,15 +75,26 @@ export async function getRecipe(
 
   try {
     const supabase = createClient();
-    const { data, error } = await supabase
+    const loaded = await supabase
       .from("recipes")
-      .select("id, title, ingredients, instructions, description, source_url")
+      .select("id, title, ingredients, instructions, description, source_name, source_url")
       .eq("id", id)
       .maybeSingle();
 
-    if (error) {
-      return { recipe: null, error: error.message };
+    const fallback =
+      loaded.error && missingSourceColumn(loaded.error.message)
+        ? await supabase
+            .from("recipes")
+            .select("id, title, ingredients, instructions, description, source_url")
+            .eq("id", id)
+            .maybeSingle()
+        : loaded;
+
+    if (fallback.error) {
+      return { recipe: null, error: fallback.error.message };
     }
+
+    const data = fallback.data;
 
     if (!data) {
       return { recipe: null };
@@ -82,7 +108,8 @@ export async function getRecipe(
         servings: servingsFrom(data.description),
         ingredients: linesOf(data.ingredients),
         instructions: linesOf(data.instructions),
-        sourceUrl: data.source_url ?? null,
+        source: textOrNull("source_name" in data ? data.source_name : null),
+        sourceUrl: textOrNull(data.source_url),
       },
     };
   } catch (error) {
@@ -112,6 +139,14 @@ export async function deleteRecipe(recipeId: string) {
       error: error instanceof Error ? error.message : "Could not delete the recipe.",
     };
   }
+}
+
+function missingSourceColumn(message: string) {
+  return /source_name/i.test(message) && /does not exist|schema cache/i.test(message);
+}
+
+function textOrNull(value: unknown) {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
 function prepTimeFrom(description: string | null) {

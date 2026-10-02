@@ -24,12 +24,13 @@ const parsedRecipeSchema = z.object({
   instructions: z.array(z.string()),
   prepTime: z.union([z.string(), z.number()]),
   servings: z.union([z.string(), z.number()]),
+  source: z.string(),
 });
 
 const RECIPE_JSON_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["title", "ingredients", "instructions", "prepTime", "servings"],
+  required: ["title", "ingredients", "instructions", "prepTime", "servings", "source"],
   properties: {
     title: { type: "string", description: "Recipe name" },
     ingredients: {
@@ -50,13 +51,19 @@ const RECIPE_JSON_SCHEMA = {
       anyOf: [{ type: "string" }, { type: "number" }],
       description: "How many people the recipe serves",
     },
+    source: {
+      type: "string",
+      description:
+        'Publication or site name, such as "New York Times Cooking" or "Salt Fat Acid Heat". Empty string if unknown.',
+    },
   },
 } as const;
 
 const SYSTEM_INSTRUCTION = `You extract a single recipe from the source the user provides.
 Return only JSON that matches the schema.
-Use an empty string when prep time or servings are unknown.
+Use an empty string when prep time, servings, or source are unknown.
 Use empty arrays when ingredients or steps are missing.
+Set source to the website, publication, or cookbook name. When a URL is included, use the site name rather than the raw URL.
 Do not invent ingredients or steps that are not supported by the source.`;
 
 class ParseRecipeError extends Error {
@@ -74,18 +81,18 @@ export async function POST(request: Request) {
     const contentType = request.headers.get("content-type") ?? "";
     if (contentType.includes("multipart/form-data")) {
       const recipe = await parseWithGemini(await imageContentFromForm(await request.formData()));
-      return NextResponse.json(recipe);
+      return NextResponse.json(attachSource(recipe));
     }
 
     const input = readInput(await readJson(request));
     if (input.image) {
       const recipe = await parseWithGemini(imageContent(input.image));
-      return NextResponse.json(recipe);
+      return NextResponse.json(attachSource(recipe));
     }
 
-    const source = await buildSource(input);
-    const recipe = await parseWithGemini(source);
-    return NextResponse.json(recipe);
+    const pageText = await buildSource(input);
+    const recipe = await parseWithGemini(pageText);
+    return NextResponse.json(attachSource(recipe, input.url));
   } catch (error) {
     if (error instanceof ParseRecipeError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
@@ -248,6 +255,34 @@ async function parseWithGemini(contents: string | ReturnType<typeof createUserCo
   }
 
   return result.data;
+}
+
+function attachSource(
+  recipe: {
+    title: string;
+    ingredients: string[];
+    instructions: string[];
+    prepTime: string | number;
+    servings: string | number;
+    source: string;
+  },
+  pageUrl?: string,
+) {
+  const namedSource = recipe.source.trim();
+  const source = namedSource || (pageUrl ? siteName(pageUrl) : "");
+  return {
+    ...recipe,
+    source,
+    sourceUrl: pageUrl ?? "",
+  };
+}
+
+function siteName(pageUrl: string) {
+  try {
+    return new URL(pageUrl).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
 }
 
 function stripJsonFence(raw: string) {

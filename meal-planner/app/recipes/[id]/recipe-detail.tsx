@@ -1,16 +1,40 @@
 "use client";
 
+import { saveMealPlan } from "@/app/meal-planner/actions";
 import { deleteRecipe, type RecipeRecord } from "@/app/recipes/actions";
+import { RecipeSource } from "@/components/recipe-source";
+import { Toaster } from "@/components/ui/sonner";
 import { Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { toast } from "sonner";
+
+const DAYS = [
+  ["monday", "Monday"],
+  ["tuesday", "Tuesday"],
+  ["wednesday", "Wednesday"],
+  ["thursday", "Thursday"],
+  ["friday", "Friday"],
+  ["saturday", "Saturday"],
+  ["sunday", "Sunday"],
+] as const;
+
+const MEALS = [
+  ["lunch", "Lunch"],
+  ["dinner", "Dinner"],
+] as const;
 
 export function RecipeDetail({ recipe }: { recipe: RecipeRecord }) {
   const router = useRouter();
   const [checked, setChecked] = useState<Set<number>>(new Set());
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [planOpen, setPlanOpen] = useState(false);
+  const [day, setDay] = useState<(typeof DAYS)[number][0]>("monday");
+  const [meal, setMeal] = useState<(typeof MEALS)[number][0]>("dinner");
+  const [savingPlan, setSavingPlan] = useState(false);
+  const [planNote, setPlanNote] = useState<string | null>(null);
 
   function toggleIngredient(index: number) {
     setChecked((current) => {
@@ -36,8 +60,36 @@ export function RecipeDetail({ recipe }: { recipe: RecipeRecord }) {
     router.refresh();
   }
 
+  async function addToPlan(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSavingPlan(true);
+    setError(null);
+
+    const result = await saveMealPlan({
+      dayOfWeek: day,
+      mealType: meal,
+      recipeId: recipe.id,
+    });
+
+    if (result.error) {
+      setError(result.error);
+      toast.error(result.error);
+      setSavingPlan(false);
+      return;
+    }
+
+    const dayLabel = DAYS.find(([value]) => value === day)?.[1] ?? day;
+    const mealLabel = MEALS.find(([value]) => value === meal)?.[1] ?? meal;
+    const message = `Added to ${dayLabel} ${mealLabel}`;
+    setPlanNote(message);
+    toast.success(message);
+    setPlanOpen(false);
+    setSavingPlan(false);
+  }
+
   return (
     <div className="min-h-screen w-full bg-ice text-ink antialiased">
+      <Toaster />
       <div
         aria-hidden="true"
         className="pointer-events-none fixed -top-24 -left-20 size-72 rounded-full bg-aurora-sky/40 blur-3xl"
@@ -72,18 +124,84 @@ export function RecipeDetail({ recipe }: { recipe: RecipeRecord }) {
                 <span className="rounded-full bg-white/70 px-3 py-1 text-xs font-semibold text-slate-body">
                   Servings · {recipe.servings}
                 </span>
+                <RecipeSource source={recipe.source} sourceUrl={recipe.sourceUrl} />
               </div>
+              {planNote && (
+                <p className="mt-3 text-sm font-medium text-brand" role="status">
+                  {planNote}
+                </p>
+              )}
             </div>
-            <button
-              type="button"
-              onClick={handleDelete}
-              disabled={deleting}
-              className="inline-flex items-center gap-2 rounded-full bg-red-50 px-4 py-2 text-sm font-semibold text-red-700 transition hover:bg-red-100 disabled:opacity-50"
-            >
-              <Trash2 className="size-4" aria-hidden="true" />
-              {deleting ? "Deleting…" : "Delete Recipe"}
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setPlanOpen(true)}
+                className="inline-flex items-center gap-2 rounded-full bg-brand px-4 py-2 text-sm font-semibold text-primary-foreground transition hover:bg-brand/90"
+              >
+                Add to Meal Plan
+              </button>
+              <button
+                type="button"
+                onClick={handleDelete}
+                disabled={deleting}
+                className="inline-flex items-center gap-2 rounded-full bg-red-50 px-4 py-2 text-sm font-semibold text-red-700 transition hover:bg-red-100 disabled:opacity-50"
+              >
+                <Trash2 className="size-4" aria-hidden="true" />
+                {deleting ? "Deleting…" : "Delete Recipe"}
+              </button>
+            </div>
           </div>
+          {planOpen && (
+            <form onSubmit={addToPlan} className="mt-6 rounded-xl bg-white/50 p-4">
+              <p className="font-display text-sm font-semibold">Add to the weekly plan</p>
+              <div className="mt-3 grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
+                <label className="text-xs font-medium text-slate-body">
+                  Day
+                  <select
+                    value={day}
+                    onChange={(event) => setDay(event.target.value as (typeof DAYS)[number][0])}
+                    className="mt-1 w-full rounded-lg border border-white/70 bg-white/80 px-3 py-2 text-sm text-ink"
+                  >
+                    {DAYS.map(([value, label]) => (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="text-xs font-medium text-slate-body">
+                  Meal
+                  <select
+                    value={meal}
+                    onChange={(event) => setMeal(event.target.value as (typeof MEALS)[number][0])}
+                    className="mt-1 w-full rounded-lg border border-white/70 bg-white/80 px-3 py-2 text-sm text-ink"
+                  >
+                    {MEALS.map(([value, label]) => (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="flex items-end gap-2">
+                  <button
+                    type="submit"
+                    disabled={savingPlan}
+                    className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50"
+                  >
+                    {savingPlan ? "Saving…" : "Save"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPlanOpen(false)}
+                    className="rounded-lg px-3 py-2 text-sm font-medium text-slate-body hover:text-brand"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
           {error && (
             <p className="mt-4 text-sm font-medium text-red-700" role="alert">
               {error}

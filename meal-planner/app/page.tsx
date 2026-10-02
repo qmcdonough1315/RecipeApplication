@@ -1,6 +1,7 @@
 "use client";
 
 import { listRecipes, type LibraryRecipe } from "@/app/recipes/actions";
+import { RecipeSource } from "@/components/recipe-source";
 import { matchesRecipeQuery } from "@/lib/recipe-search";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
@@ -134,14 +135,15 @@ export default function RecipeVault() {
         ) : (
           <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
             {visibleRecipes.map((recipe) => (
-              <Link
+              <article
                 key={recipe.id}
-                href={`/recipes/${recipe.id}`}
                 className="prism flex flex-col rounded-2xl p-5 transition hover:brightness-105"
               >
-                <h2 className="font-display text-lg font-bold tracking-tight">
-                  {recipe.title}
-                </h2>
+                <Link href={`/recipes/${recipe.id}`}>
+                  <h2 className="font-display text-lg font-bold tracking-tight hover:text-brand">
+                    {recipe.title}
+                  </h2>
+                </Link>
                 <div className="mt-3 flex flex-wrap gap-2">
                   <span className="rounded-full bg-brand/10 px-2.5 py-1 text-[11px] font-semibold text-brand">
                     Prep · {recipe.prepTime}
@@ -149,11 +151,12 @@ export default function RecipeVault() {
                   <span className="rounded-full bg-white/70 px-2.5 py-1 text-[11px] font-semibold text-slate-body">
                     Servings · {recipe.servings}
                   </span>
+                  <RecipeSource source={recipe.source} sourceUrl={recipe.sourceUrl} />
                 </div>
                 <p className="mt-3 line-clamp-2 text-sm text-slate-body">
                   {recipe.preview || "Open for ingredients and steps."}
                 </p>
-              </Link>
+              </article>
             ))}
           </div>
         )}
