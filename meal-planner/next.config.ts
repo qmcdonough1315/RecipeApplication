@@ -3,10 +3,9 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   experimental: {
     serverActions: {
-      bodySizeLimit: "10mb",
+      bodySizeLimit: "8mb",
     },
-    // Three cookbook pages can exceed the 10MB default and arrive cut off.
-    proxyClientMaxBodySize: "32mb",
+    proxyClientMaxBodySize: "8mb",
   },
 };
 

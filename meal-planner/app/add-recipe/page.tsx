@@ -157,10 +157,18 @@ export default function AddRecipe() {
     setSaved(false);
 
     try {
-      const form = new FormData();
+      const prepared: File[] = [];
+      let totalBytes = 0;
       for (const photo of photos) {
-        form.append("image", await uploadablePhoto(photo.file));
+        const file = await uploadablePhoto(photo.file);
+        totalBytes += file.size;
+        if (file.size > MAX_PHOTO_BYTES || totalBytes > MAX_PHOTO_BYTES) {
+          throw new Error("Those photos are too large. Remove a page or use a smaller image.");
+        }
+        prepared.push(file);
       }
+      const form = new FormData();
+      for (const file of prepared) form.append("image", file);
       const response = await fetch("/api/parse-recipe", {
         method: "POST",
         body: form,
@@ -391,7 +399,7 @@ export default function AddRecipe() {
                       : `${photos.length} photo${photos.length === 1 ? "" : "s"} selected`}
                   </span>
                   <span className="text-xs text-slate-body">
-                    Multiple pages are read together · JPG, PNG, WEBP, HEIC · up to 8 photos, 8MB each
+                    Multiple pages are read together · JPG, PNG, WEBP, HEIC · up to 8 photos, 8MB total
                   </span>
                   <input
                     ref={fileInputRef}
