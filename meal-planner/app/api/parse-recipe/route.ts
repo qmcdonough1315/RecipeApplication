@@ -7,6 +7,8 @@ export const runtime = "nodejs";
 const MAX_TEXT_CHARS = 50_000;
 const MAX_PAGE_CHARS = 24_000;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const MAX_IMAGES = 8;
+const MAX_TOTAL_IMAGE_BYTES = 24 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 12_000;
 
 const ALLOWED_IMAGE_TYPES = new Set([
@@ -23,6 +25,7 @@ const parsedRecipeSchema = z.object({
   ingredients: z.array(z.string()),
   instructions: z.array(z.string()),
   prepTime: z.union([z.string(), z.number()]),
+  cookTime: z.union([z.string(), z.number()]),
   servings: z.union([z.string(), z.number()]),
   source: z.string(),
 });
@@ -30,7 +33,7 @@ const parsedRecipeSchema = z.object({
 const RECIPE_JSON_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["title", "ingredients", "instructions", "prepTime", "servings", "source"],
+  required: ["title", "ingredients", "instructions", "prepTime", "cookTime", "servings", "source"],
   properties: {
     title: { type: "string", description: "Recipe name" },
     ingredients: {
@@ -45,7 +48,11 @@ const RECIPE_JSON_SCHEMA = {
     },
     prepTime: {
       anyOf: [{ type: "string" }, { type: "number" }],
-      description: 'Prep time, such as "25 minutes" or a number of minutes',
+      description: 'Prep time, such as "15 minutes" or a number of minutes',
+    },
+    cookTime: {
+      anyOf: [{ type: "string" }, { type: "number" }],
+      description: 'Cook or bake time, such as "25 mins". Empty string if unknown.',
     },
     servings: {
       anyOf: [{ type: "string" }, { type: "number" }],
@@ -61,7 +68,8 @@ const RECIPE_JSON_SCHEMA = {
 
 const SYSTEM_INSTRUCTION = `You extract a single recipe from the source the user provides.
 Return only JSON that matches the schema.
-Use an empty string when prep time, servings, or source are unknown.
+Use an empty string when prep time, cook time, servings, or source are unknown.
+Keep cookTime separate from prepTime. Cook time is baking, simmering, roasting, or other time on the heat.
 Use empty arrays when ingredients or steps are missing.
 Set source to the website, publication, or cookbook name. When a URL is included, use the site name rather than the raw URL.
 Do not invent ingredients or steps that are not supported by the source.`;
@@ -80,13 +88,13 @@ export async function POST(request: Request) {
   try {
     const contentType = request.headers.get("content-type") ?? "";
     if (contentType.includes("multipart/form-data")) {
-      const recipe = await parseWithGemini(await imageContentFromForm(await request.formData()));
+      const recipe = await parseWithGemini(await imagesContentFromForm(await request.formData()));
       return NextResponse.json(attachSource(recipe));
     }
 
     const input = readInput(await readJson(request));
-    if (input.image) {
-      const recipe = await parseWithGemini(imageContent(input.image));
+    if (input.images) {
+      const recipe = await parseWithGemini(imagesContent(input.images));
       return NextResponse.json(attachSource(recipe));
     }
 
@@ -119,10 +127,12 @@ async function readJson(request: Request): Promise<unknown> {
   }
 }
 
+type RecipeImage = { data: string; mimeType: string };
+
 function readInput(body: unknown): {
   text?: string;
   url?: string;
-  image?: { data: string; mimeType: string };
+  images?: RecipeImage[];
 } {
   if (!body || typeof body !== "object") {
     throw new ParseRecipeError("Request body must be a JSON object.", 400);
@@ -131,15 +141,19 @@ function readInput(body: unknown): {
   const record = body as Record<string, unknown>;
   const text = typeof record.text === "string" ? record.text.trim() : "";
   const url = typeof record.url === "string" ? record.url.trim() : "";
+  const images = imagesFromJson(record);
+  const mimeHint = typeof record.mimeType === "string" ? record.mimeType : undefined;
   const imageValue =
     typeof record.imageBase64 === "string"
       ? record.imageBase64.trim()
       : typeof record.image === "string"
         ? record.image.trim()
         : "";
-  const mimeHint = typeof record.mimeType === "string" ? record.mimeType : undefined;
 
-  if (!text && !url && !imageValue) {
+  if (imageValue) images.push(decodeImage(imageValue, mimeHint));
+  assertImageBatch(images);
+
+  if (!text && !url && images.length === 0) {
     throw new ParseRecipeError("Provide recipe text, a recipe URL, or a photo.", 400);
   }
 
@@ -150,29 +164,74 @@ function readInput(body: unknown): {
   return {
     text: text || undefined,
     url: url || undefined,
-    image: imageValue ? decodeImage(imageValue, mimeHint) : undefined,
+    images: images.length > 0 ? images : undefined,
   };
 }
 
-async function imageContentFromForm(form: FormData) {
-  const entry = form.get("image") ?? form.get("file");
-  if (!(entry instanceof File)) {
-    throw new ParseRecipeError("Upload a recipe photo.", 400);
-  }
-  if (entry.size > MAX_IMAGE_BYTES) {
-    throw new ParseRecipeError("Photo must be 8MB or smaller.", 413);
-  }
-
-  const mimeType = normalizeImageType(entry.type || "image/jpeg");
-  const data = Buffer.from(await entry.arrayBuffer()).toString("base64");
-  return imageContent({ data, mimeType });
+function imagesFromJson(record: Record<string, unknown>) {
+  if (!Array.isArray(record.images)) return [];
+  return record.images.map((item) => {
+    if (typeof item === "string") return decodeImage(item);
+    if (!item || typeof item !== "object") {
+      throw new ParseRecipeError("Each recipe photo must be base64 image data.", 400);
+    }
+    const image = item as Record<string, unknown>;
+    const data =
+      typeof image.data === "string"
+        ? image.data
+        : typeof image.imageBase64 === "string"
+          ? image.imageBase64
+          : typeof image.base64 === "string"
+            ? image.base64
+            : "";
+    const mimeType = typeof image.mimeType === "string" ? image.mimeType : undefined;
+    return decodeImage(data, mimeType);
+  });
 }
 
-function imageContent(image: { data: string; mimeType: string }) {
+async function imagesContentFromForm(form: FormData) {
+  const entries = [...form.getAll("image"), ...form.getAll("images"), ...form.getAll("file")].filter(
+    (entry): entry is File => entry instanceof File,
+  );
+  if (entries.length === 0) {
+    throw new ParseRecipeError("Upload a recipe photo.", 400);
+  }
+
+  const images: RecipeImage[] = [];
+  let totalBytes = 0;
+  for (const entry of entries) {
+    if (entry.size > MAX_IMAGE_BYTES) {
+      throw new ParseRecipeError("Each photo must be 8MB or smaller.", 413);
+    }
+    totalBytes += entry.size;
+    const mimeType = normalizeImageType(entry.type || "image/jpeg");
+    const data = Buffer.from(await entry.arrayBuffer()).toString("base64");
+    images.push({ data, mimeType });
+  }
+
+  assertImageBatch(images, totalBytes);
+  return imagesContent(images);
+}
+
+function imagesContent(images: RecipeImage[]) {
+  const prompt =
+    images.length > 1
+      ? "These photos are consecutive pages of one recipe, in order. Combine every page into a single recipe. Keep ingredients and steps from every page."
+      : "Extract the single recipe visible in this photo of a recipe card or cookbook page.";
+
   return createUserContent([
-    "Extract the single recipe visible in this photo of a recipe card or cookbook page.",
-    createPartFromBase64(image.data, image.mimeType),
+    prompt,
+    ...images.map((image) => createPartFromBase64(image.data, image.mimeType)),
   ]);
+}
+
+function assertImageBatch(images: RecipeImage[], totalBytes = images.reduce((sum, image) => sum + Buffer.from(image.data, "base64").length, 0)) {
+  if (images.length > MAX_IMAGES) {
+    throw new ParseRecipeError(`Upload up to ${MAX_IMAGES} photos of one recipe.`, 400);
+  }
+  if (totalBytes > MAX_TOTAL_IMAGE_BYTES) {
+    throw new ParseRecipeError("Those photos are too large together. Try fewer pages.", 413);
+  }
 }
 
 function decodeImage(value: string, mimeHint?: string) {
@@ -245,16 +304,33 @@ async function parseWithGemini(contents: string | ReturnType<typeof createUserCo
     throw new ParseRecipeError("The model did not return valid JSON.", 502);
   }
 
-  const result = parsedRecipeSchema.safeParse(parsed);
+  const normalized = withCookTime(parsed);
+  if (isBlankRecipe(normalized)) {
+    throw new ParseRecipeError("No recipe could be extracted from that input.", 422);
+  }
+
+  const result = parsedRecipeSchema.safeParse(normalized);
   if (!result.success) {
     throw new ParseRecipeError("The model returned an unexpected recipe shape.", 502);
   }
 
-  if (result.data.ingredients.length === 0 && result.data.instructions.length === 0) {
-    throw new ParseRecipeError("No recipe could be extracted from that input.", 422);
-  }
-
   return result.data;
+}
+
+function isBlankRecipe(parsed: unknown) {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+  const recipe = parsed as Record<string, unknown>;
+  const title = typeof recipe.title === "string" ? recipe.title.trim() : "";
+  const ingredients = Array.isArray(recipe.ingredients) ? recipe.ingredients.filter(Boolean) : [];
+  const instructions = Array.isArray(recipe.instructions) ? recipe.instructions.filter(Boolean) : [];
+  return !title && ingredients.length === 0 && instructions.length === 0;
+}
+
+function withCookTime(parsed: unknown) {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return parsed;
+  const recipe = parsed as Record<string, unknown>;
+  if (recipe.cookTime == null || recipe.cookTime === "") return { ...recipe, cookTime: "" };
+  return recipe;
 }
 
 function attachSource(
@@ -263,6 +339,7 @@ function attachSource(
     ingredients: string[];
     instructions: string[];
     prepTime: string | number;
+    cookTime: string | number;
     servings: string | number;
     source: string;
   },

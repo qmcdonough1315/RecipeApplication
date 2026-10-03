@@ -1,7 +1,7 @@
 "use client";
 
 import { saveMealPlan } from "@/app/meal-planner/actions";
-import { deleteRecipe, type RecipeRecord } from "@/app/recipes/actions";
+import { deleteRecipe, setRecipePhoto, type RecipeRecord } from "@/app/recipes/actions";
 import { RecipeSource } from "@/components/recipe-source";
 import { Toaster } from "@/components/ui/sonner";
 import { Trash2 } from "lucide-react";
@@ -21,8 +21,10 @@ const DAYS = [
 ] as const;
 
 const MEALS = [
+  ["breakfast", "Breakfast"],
   ["lunch", "Lunch"],
   ["dinner", "Dinner"],
+  ["dessert", "Dessert"],
 ] as const;
 
 export function RecipeDetail({ recipe }: { recipe: RecipeRecord }) {
@@ -35,6 +37,8 @@ export function RecipeDetail({ recipe }: { recipe: RecipeRecord }) {
   const [meal, setMeal] = useState<(typeof MEALS)[number][0]>("dinner");
   const [savingPlan, setSavingPlan] = useState(false);
   const [planNote, setPlanNote] = useState<string | null>(null);
+  const [imageUrl, setImageUrl] = useState(recipe.imageUrl);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
   function toggleIngredient(index: number) {
     setChecked((current) => {
@@ -87,6 +91,30 @@ export function RecipeDetail({ recipe }: { recipe: RecipeRecord }) {
     setSavingPlan(false);
   }
 
+  async function onPhoto(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+
+    setUploadingPhoto(true);
+    setError(null);
+    const form = new FormData();
+    form.set("recipeId", recipe.id);
+    form.set("photo", file);
+    const result = await setRecipePhoto(form);
+    if (result.error || !result.imageUrl) {
+      const message = result.error ?? "Could not save that photo.";
+      setError(message);
+      toast.error(message);
+      setUploadingPhoto(false);
+      return;
+    }
+
+    setImageUrl(result.imageUrl);
+    toast.success(imageUrl ? "Recipe photo updated." : "Finished dish photo added.");
+    setUploadingPhoto(false);
+  }
+
   return (
     <div className="min-h-screen w-full bg-ice text-ink antialiased">
       <Toaster />
@@ -111,7 +139,15 @@ export function RecipeDetail({ recipe }: { recipe: RecipeRecord }) {
           <span aria-hidden="true">←</span> Back to Overview
         </Link>
 
-        <header className="prism rounded-2xl p-6 sm:p-8">
+        <header className="prism overflow-hidden rounded-2xl">
+          {imageUrl && (
+            <img
+              src={imageUrl}
+              alt={recipe.title}
+              className="aspect-[16/9] w-full object-cover"
+            />
+          )}
+          <div className="p-6 sm:p-8">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
               <h1 className="font-display text-3xl font-bold tracking-tight sm:text-4xl">
@@ -120,6 +156,9 @@ export function RecipeDetail({ recipe }: { recipe: RecipeRecord }) {
               <div className="mt-4 flex flex-wrap gap-2">
                 <span className="rounded-full bg-brand/10 px-3 py-1 text-xs font-semibold text-brand">
                   Prep · {recipe.prepTime}
+                </span>
+                <span className="rounded-full bg-brand/10 px-3 py-1 text-xs font-semibold text-brand">
+                  Cook · {recipe.cookTime}
                 </span>
                 <span className="rounded-full bg-white/70 px-3 py-1 text-xs font-semibold text-slate-body">
                   Servings · {recipe.servings}
@@ -133,6 +172,16 @@ export function RecipeDetail({ recipe }: { recipe: RecipeRecord }) {
               )}
             </div>
             <div className="flex flex-wrap gap-2">
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-white/80 px-4 py-2 text-sm font-semibold text-ink transition hover:bg-white">
+                {uploadingPhoto ? "Uploading…" : imageUrl ? "Change photo" : "Add finished dish photo"}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif"
+                  className="sr-only"
+                  disabled={uploadingPhoto}
+                  onChange={onPhoto}
+                />
+              </label>
               <button
                 type="button"
                 onClick={() => setPlanOpen(true)}
@@ -207,6 +256,7 @@ export function RecipeDetail({ recipe }: { recipe: RecipeRecord }) {
               {error}
             </p>
           )}
+          </div>
         </header>
 
         <section className="prism mt-6 rounded-2xl p-6 sm:p-8">

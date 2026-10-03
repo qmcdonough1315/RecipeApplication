@@ -9,6 +9,7 @@ export type SaveRecipeInput = {
   source: string;
   sourceUrl: string;
   prepTime: string;
+  cookTime: string;
   servings: string;
 };
 
@@ -27,28 +28,45 @@ export async function saveRecipe(input: SaveRecipeInput) {
     };
   }
 
+  const cookTime = input.cookTime.trim();
   const description = recipeDescription(input.prepTime, input.servings);
-  const row = {
+  const row: Record<string, unknown> = {
     title,
     ingredients: input.ingredients,
     instructions: input.instructions,
     source_name: input.source.trim() || null,
     source_url: input.sourceUrl.trim() || null,
+    cook_time: cookTime || null,
     description: description || null,
   };
-  let { error } = await supabase.from("recipes").insert(row);
 
-  if (error && /source_name/i.test(error.message) && /does not exist|schema cache/i.test(error.message)) {
-    const { source_name: _sourceName, ...withoutSource } = row;
-    const retry = await supabase.from("recipes").insert(withoutSource);
-    error = retry.error;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const { data, error } = await supabase.from("recipes").insert(row).select("id").single();
+    if (!error) {
+      return { id: String(data.id) };
+    }
+
+    const missing = missingColumnName(error.message);
+    if (!missing || !(missing in row)) {
+      return { error: error.message };
+    }
+
+    delete row[missing];
+    if (missing === "cook_time" && cookTime) {
+      const lines = [row.description, `Cook time: ${cookTime}`].filter(Boolean);
+      row.description = lines.join("\n");
+    }
   }
 
-  if (error) {
-    return { error: error.message };
-  }
+  return { error: "Could not save the recipe." };
+}
 
-  return {};
+function missingColumnName(message: string) {
+  const quoted = message.match(/'([a-z_]+)' column/i);
+  if (quoted?.[1]) return quoted[1];
+  const dotted = message.match(/column\s+[a-z0-9_".]+\.([a-z_]+)/i);
+  if (dotted?.[1] && /does not exist|schema cache/i.test(message)) return dotted[1];
+  return null;
 }
 
 function recipeDescription(prepTime: string, servings: string) {

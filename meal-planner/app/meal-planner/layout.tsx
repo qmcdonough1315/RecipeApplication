@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 export const metadata: Metadata = {
   title: "Weekly Meal Planner",
   description:
-    "Plan Monday through Sunday lunches and dinners from your saved recipes.",
+    "Plan Monday through Sunday breakfasts, lunches, dinners, and desserts from your saved recipes.",
 };
 
 export default function MealPlannerLayout({

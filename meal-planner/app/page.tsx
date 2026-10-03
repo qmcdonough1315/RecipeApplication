@@ -137,8 +137,18 @@ export default function RecipeVault() {
             {visibleRecipes.map((recipe) => (
               <article
                 key={recipe.id}
-                className="prism flex flex-col rounded-2xl p-5 transition hover:brightness-105"
+                className="prism flex flex-col overflow-hidden rounded-2xl transition hover:brightness-105"
               >
+                {recipe.imageUrl && (
+                  <Link href={`/recipes/${recipe.id}`}>
+                    <img
+                      src={recipe.imageUrl}
+                      alt=""
+                      className="h-44 w-full object-cover"
+                    />
+                  </Link>
+                )}
+                <div className="flex flex-1 flex-col p-5">
                 <Link href={`/recipes/${recipe.id}`}>
                   <h2 className="font-display text-lg font-bold tracking-tight hover:text-brand">
                     {recipe.title}
@@ -148,6 +158,9 @@ export default function RecipeVault() {
                   <span className="rounded-full bg-brand/10 px-2.5 py-1 text-[11px] font-semibold text-brand">
                     Prep · {recipe.prepTime}
                   </span>
+                  <span className="rounded-full bg-brand/10 px-2.5 py-1 text-[11px] font-semibold text-brand">
+                    Cook · {recipe.cookTime}
+                  </span>
                   <span className="rounded-full bg-white/70 px-2.5 py-1 text-[11px] font-semibold text-slate-body">
                     Servings · {recipe.servings}
                   </span>
@@ -156,6 +169,7 @@ export default function RecipeVault() {
                 <p className="mt-3 line-clamp-2 text-sm text-slate-body">
                   {recipe.preview || "Open for ingredients and steps."}
                 </p>
+                </div>
               </article>
             ))}
           </div>

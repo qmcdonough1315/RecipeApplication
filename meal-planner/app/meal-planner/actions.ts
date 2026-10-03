@@ -3,7 +3,7 @@
 import { createClient } from "@/lib/supabase/server";
 
 const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] as const;
-const MEALS = ["lunch", "dinner"] as const;
+const MEALS = ["breakfast", "lunch", "dinner", "dessert"] as const;
 
 export type MealPlanSlot = {
   id: string;
@@ -143,6 +143,9 @@ export async function clearMealPlan(input: { dayOfWeek: string; mealType: string
 }
 
 function mealPlanError(message: string) {
+  if (/meal_plans_meal_check|check constraint/i.test(message)) {
+    return "Breakfast and dessert need an updated meal type check on meal_plans. Run the meal type SQL, then try again.";
+  }
   if (message.toLowerCase().includes("meal_plans")) {
     return "Create the meal_plans table in the Supabase SQL Editor, then reload this page.";
   }

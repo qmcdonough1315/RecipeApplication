@@ -1,6 +1,7 @@
 "use client";
 
 import { saveRecipe as persistRecipe } from "@/app/add-recipe/actions";
+import { setRecipePhoto } from "@/app/recipes/actions";
 import { Toaster } from "@/components/ui/sonner";
 import Link from "next/link";
 import { useRef, useState } from "react";
@@ -13,6 +14,7 @@ type ParsedRecipe = {
   ingredients: string[];
   instructions: string[];
   prepTime: string | number;
+  cookTime?: string | number;
   servings: string | number;
   source?: string;
   sourceUrl?: string;
@@ -25,6 +27,9 @@ const TABS: { id: Tab; label: string }[] = [
 ];
 
 const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
+const MAX_PHOTOS = 8;
+
+type ChosenPhoto = { id: string; file: File; preview: string };
 
 const fieldClass =
   "w-full rounded-xl border border-white/70 bg-white/60 px-4 py-3 text-base outline-none placeholder:text-slate-body/50 focus:border-brand/40 focus:bg-white/80";
@@ -42,23 +47,65 @@ export default function AddRecipe() {
   const [ingredients, setIngredients] = useState("");
   const [instructions, setInstructions] = useState("");
   const [prepTime, setPrepTime] = useState("");
+  const [cookTime, setCookTime] = useState("");
   const [servings, setServings] = useState("");
   const [source, setSource] = useState("");
-  const [photo, setPhoto] = useState<File | null>(null);
+  const [photos, setPhotos] = useState<ChosenPhoto[]>([]);
+  const [heroPhoto, setHeroPhoto] = useState<ChosenPhoto | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const heroInputRef = useRef<HTMLInputElement>(null);
 
   const canImportUrl = url.trim().length > 0;
   const canParseText = text.trim().length > 0;
 
   function onDrop(e: React.DragEvent) {
     e.preventDefault();
-    const file = e.dataTransfer.files?.[0];
-    if (file) choosePhoto(file);
+    if (e.dataTransfer.files?.length) choosePhotos(e.dataTransfer.files);
   }
 
-  function choosePhoto(file: File) {
+  function choosePhotos(fileList: FileList | File[]) {
+    const incoming = [...fileList];
+    if (incoming.length === 0) return;
+
+    const accepted: ChosenPhoto[] = [];
+    for (const file of incoming) {
+      if (!file.type.startsWith("image/")) {
+        setError("Choose photos of a recipe card or cookbook pages.");
+        continue;
+      }
+      if (file.size > MAX_PHOTO_BYTES) {
+        setError(`${file.name} must be 8MB or smaller.`);
+        continue;
+      }
+      accepted.push(chosenPhoto(file));
+    }
+
+    if (accepted.length === 0) return;
+
+    const room = MAX_PHOTOS - photos.length;
+    const kept = accepted.slice(0, Math.max(room, 0));
+    accepted.slice(kept.length).forEach(releasePhoto);
+    if (kept.length === 0) {
+      setError(`You can upload up to ${MAX_PHOTOS} pages.`);
+      return;
+    }
+
+    setError(accepted.length > kept.length ? `You can upload up to ${MAX_PHOTOS} pages.` : null);
+    setPhotos((current) => [...current, ...kept]);
+    setHeroPhoto((current) => current ?? chosenPhoto(kept[0].file));
+  }
+
+  function removePhoto(id: string) {
+    setPhotos((current) => {
+      const photo = current.find((item) => item.id === id);
+      if (photo) releasePhoto(photo);
+      return current.filter((item) => item.id !== id);
+    });
+  }
+
+  function chooseHero(file: File) {
     if (!file.type.startsWith("image/")) {
-      setError("Choose a photo of a recipe card or cookbook page.");
+      setError("Choose a JPEG, PNG, WebP, GIF, or HEIC photo.");
       return;
     }
     if (file.size > MAX_PHOTO_BYTES) {
@@ -66,7 +113,10 @@ export default function AddRecipe() {
       return;
     }
     setError(null);
-    setPhoto(file);
+    setHeroPhoto((current) => {
+      if (current) releasePhoto(current);
+      return chosenPhoto(file);
+    });
   }
 
   async function importRecipe() {
@@ -101,14 +151,14 @@ export default function AddRecipe() {
   }
 
   async function parsePhoto() {
-    if (!photo) return;
+    if (photos.length === 0) return;
     setLoading(true);
     setError(null);
     setSaved(false);
 
     try {
       const form = new FormData();
-      form.append("image", photo);
+      for (const photo of photos) form.append("image", photo.file);
       const response = await fetch("/api/parse-recipe", {
         method: "POST",
         body: form,
@@ -169,6 +219,7 @@ export default function AddRecipe() {
     setIngredients(recipe.ingredients.join("\n"));
     setInstructions(recipe.instructions.join("\n"));
     setPrepTime(recipe.prepTime == null ? "" : String(recipe.prepTime));
+    setCookTime(recipe.cookTime == null ? "" : String(recipe.cookTime));
     setServings(recipe.servings == null ? "" : String(recipe.servings));
     setSource(recipe.source ?? "");
     if (recipe.sourceUrl) setUrl(recipe.sourceUrl);
@@ -189,11 +240,24 @@ export default function AddRecipe() {
         source,
         sourceUrl: url,
         prepTime,
+        cookTime,
         servings,
       });
 
-      if (result.error) {
-        throw new Error(result.error);
+      if (result.error || !result.id) {
+        throw new Error(result.error ?? "Could not save the recipe.");
+      }
+
+      if (heroPhoto) {
+        const form = new FormData();
+        form.set("recipeId", result.id);
+        form.set("photo", heroPhoto.file);
+        const photoResult = await setRecipePhoto(form);
+        if (photoResult.error) {
+          setSaved(true);
+          toast.error(`Recipe saved, but the photo did not upload. ${photoResult.error}`);
+          return;
+        }
       }
 
       setSaved(true);
@@ -320,28 +384,51 @@ export default function AddRecipe() {
                     📷
                   </span>
                   <span className="text-sm font-semibold text-ink">
-                    {photo?.name ?? "Upload Photo of Recipe"}
+                    {photos.length === 0
+                      ? "Upload photos of the recipe"
+                      : `${photos.length} photo${photos.length === 1 ? "" : "s"} selected`}
                   </span>
                   <span className="text-xs text-slate-body">
-                    or click to browse · JPG, PNG, WEBP, HEIC up to 8MB
+                    Multiple pages are read together · JPG, PNG, WEBP, HEIC · up to 8 photos, 8MB each
                   </span>
                   <input
                     ref={fileInputRef}
                     id="recipe-file"
                     type="file"
                     accept="image/*"
+                    multiple
                     className="hidden"
                     onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) choosePhoto(file);
+                      if (e.target.files) choosePhotos(e.target.files);
+                      e.target.value = "";
                     }}
                   />
                 </button>
+                {photos.length > 0 && (
+                  <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    {photos.map((photo, index) => (
+                      <li key={photo.id} className="relative">
+                        <img
+                          src={photo.preview}
+                          alt={`Recipe page ${index + 1}`}
+                          className="h-24 w-full rounded-lg object-cover"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => removePhoto(photo.id)}
+                          className="absolute top-1 right-1 rounded-full bg-white/90 px-2 py-0.5 text-[11px] font-semibold text-ink"
+                        >
+                          Remove
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 <PrimaryButton
                   onClick={parsePhoto}
-                  disabled={!photo || loading || saving}
+                  disabled={photos.length === 0 || loading || saving}
                 >
-                  {loading ? "Reading photo…" : "Upload Photo of Recipe"}
+                  {loading ? "Reading photos…" : "Read recipe photos"}
                 </PrimaryButton>
               </div>
             )}
@@ -395,7 +482,7 @@ export default function AddRecipe() {
               )}
               <p className="mt-2 pl-8 text-xs text-slate-body">
                 {loading
-                  ? "Hang tight — pulling the title, ingredients, steps, and prep time."
+                    ? "Hang tight — pulling the title, ingredients, steps, prep time, and cook time."
                   : "Press Import Recipe to start extraction."}
               </p>
             </div>
@@ -457,12 +544,22 @@ export default function AddRecipe() {
                   />
                 </Field>
 
-                <div className="grid gap-4 sm:grid-cols-2">
+                <div className="grid gap-4 sm:grid-cols-3">
                   <Field label="Prep Time" htmlFor="recipe-prep-time">
                     <input
                       id="recipe-prep-time"
                       value={prepTime}
                       onChange={(e) => setPrepTime(e.target.value)}
+                      placeholder="15 minutes"
+                      className={fieldClass}
+                    />
+                  </Field>
+                  <Field label="Cook Time" htmlFor="recipe-cook-time">
+                    <input
+                      id="recipe-cook-time"
+                      value={cookTime}
+                      onChange={(e) => setCookTime(e.target.value)}
+                      placeholder="25 mins"
                       className={fieldClass}
                     />
                   </Field>
@@ -474,6 +571,60 @@ export default function AddRecipe() {
                       className={fieldClass}
                     />
                   </Field>
+                </div>
+
+                <div className="space-y-2">
+                  <p className="text-sm font-semibold text-ink">Recipe photo</p>
+                  <button
+                    type="button"
+                    onClick={() => heroInputRef.current?.click()}
+                    className="flex w-full items-center gap-4 rounded-xl border border-white/70 bg-white/50 px-4 py-3 text-left"
+                  >
+                    {heroPhoto ? (
+                      <img
+                        src={heroPhoto.preview}
+                        alt=""
+                        className="size-16 rounded-lg object-cover"
+                      />
+                    ) : (
+                      <span className="grid size-16 place-items-center rounded-lg bg-brand/10 text-xl" aria-hidden="true">
+                        📷
+                      </span>
+                    )}
+                    <span>
+                      <span className="block text-sm font-semibold text-ink">
+                        {heroPhoto ? "Change recipe photo" : "Add a recipe photo"}
+                      </span>
+                      <span className="mt-1 block text-xs text-slate-body">
+                        Shown on recipe cards. You can replace it with a finished dish later.
+                      </span>
+                    </span>
+                  </button>
+                  <input
+                    ref={heroInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) chooseHero(file);
+                      e.target.value = "";
+                    }}
+                  />
+                  {heroPhoto && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setHeroPhoto((current) => {
+                          if (current) releasePhoto(current);
+                          return null;
+                        })
+                      }
+                      className="text-xs font-semibold text-slate-body hover:text-brand"
+                    >
+                      Remove recipe photo
+                    </button>
+                  )}
                 </div>
 
                 <PrimaryButton type="submit" disabled={saving || loading || title.trim().length === 0}>
@@ -497,6 +648,18 @@ export default function AddRecipe() {
       </main>
     </div>
   );
+}
+
+function chosenPhoto(file: File): ChosenPhoto {
+  return {
+    id: `${file.name}-${file.size}-${file.lastModified}-${Math.random().toString(36).slice(2)}`,
+    file,
+    preview: URL.createObjectURL(file),
+  };
+}
+
+function releasePhoto(photo: ChosenPhoto) {
+  URL.revokeObjectURL(photo.preview);
 }
 
 function linesFrom(value: string) {

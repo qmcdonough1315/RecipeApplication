@@ -21,8 +21,10 @@ const DAYS = [
 ] as const;
 
 const MEALS = [
+  { key: "breakfast", label: "Breakfast" },
   { key: "lunch", label: "Lunch" },
   { key: "dinner", label: "Dinner" },
+  { key: "dessert", label: "Dessert" },
 ] as const;
 
 function slotKey(day: string, meal: string) {
@@ -216,7 +218,7 @@ export default function MealPlanner() {
 
         {!loading && recipes.length === 0 && (
           <p className="mt-6 text-sm text-slate-body">
-            Save a recipe first, then assign it to lunch or dinner.{" "}
+            Save a recipe first, then assign it to breakfast, lunch, dinner, or dessert.{" "}
             <Link href="/add-recipe" className="font-semibold text-brand hover:underline">
               Add a recipe
             </Link>

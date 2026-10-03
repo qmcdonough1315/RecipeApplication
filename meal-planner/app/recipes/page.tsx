@@ -129,7 +129,11 @@ export default function RecipesPage() {
         ) : (
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
             {visibleRecipes.map((recipe) => (
-              <article key={recipe.id} className="prism flex flex-col rounded-2xl p-5">
+              <article key={recipe.id} className="prism flex flex-col overflow-hidden rounded-2xl">
+                {recipe.imageUrl && (
+                  <img src={recipe.imageUrl} alt="" className="h-44 w-full object-cover" />
+                )}
+                <div className="flex flex-1 flex-col p-5">
                 <div className="flex items-start justify-between gap-3">
                   <h2 className="font-display text-lg font-bold tracking-tight">
                     {recipe.title}
@@ -144,14 +148,18 @@ export default function RecipesPage() {
                     <Trash2 className="size-4" aria-hidden="true" />
                   </button>
                 </div>
-                <p className="mt-3">
+                <div className="mt-3 flex flex-wrap gap-2">
                   <span className="rounded-full bg-brand/10 px-2.5 py-1 text-[11px] font-semibold text-brand">
-                    {recipe.prepTime}
+                    Prep · {recipe.prepTime}
                   </span>
-                </p>
+                  <span className="rounded-full bg-brand/10 px-2.5 py-1 text-[11px] font-semibold text-brand">
+                    Cook · {recipe.cookTime}
+                  </span>
+                </div>
                 <p className="mt-3 line-clamp-3 text-sm text-slate-body">
                   {recipe.preview || "No ingredients or steps yet."}
                 </p>
+                </div>
               </article>
             ))}
           </div>
