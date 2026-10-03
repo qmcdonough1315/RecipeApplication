@@ -88,7 +88,7 @@ export async function POST(request: Request) {
   try {
     const contentType = request.headers.get("content-type") ?? "";
     if (contentType.includes("multipart/form-data")) {
-      const recipe = await parseWithGemini(await imagesContentFromForm(await request.formData()));
+      const recipe = await parseWithGemini(await imagesContentFromForm(await readForm(request)));
       return NextResponse.json(attachSource(recipe));
     }
 
@@ -107,14 +107,18 @@ export async function POST(request: Request) {
     }
 
     console.error("parse-recipe failed", error);
-    const busy = error instanceof Error && /high demand|UNAVAILABLE/i.test(error.message);
+    const message = error instanceof Error ? error.message : "";
+    const busy = /high demand|UNAVAILABLE/i.test(message);
+    const unreadableImage = /Unable to process input image/i.test(message);
     return NextResponse.json(
       {
         error: busy
           ? "The recipe model is busy right now. Try again in a moment."
-          : "Failed to parse the recipe.",
+          : unreadableImage
+            ? "One of those photos could not be read. Try a JPEG or PNG."
+            : "Failed to parse the recipe.",
       },
-      { status: busy ? 503 : 500 },
+      { status: busy ? 503 : unreadableImage ? 422 : 500 },
     );
   }
 }
@@ -187,6 +191,21 @@ function imagesFromJson(record: Record<string, unknown>) {
     const mimeType = typeof image.mimeType === "string" ? image.mimeType : undefined;
     return decodeImage(data, mimeType);
   });
+}
+
+async function readForm(request: Request) {
+  try {
+    return await request.formData();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (/formdata|expected pattern|did not match/i.test(message)) {
+      throw new ParseRecipeError(
+        "Those photos could not be read together. Try fewer or smaller images.",
+        413,
+      );
+    }
+    throw error;
+  }
 }
 
 async function imagesContentFromForm(form: FormData) {

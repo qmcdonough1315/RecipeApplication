@@ -130,7 +130,7 @@ export default function AddRecipe() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: url.trim() }),
       });
-      const data: ParsedRecipe | { error?: string } = await response.json();
+      const data = await readJson<ParsedRecipe>(response);
 
       if (!response.ok || !("title" in data)) {
         const message =
@@ -158,12 +158,14 @@ export default function AddRecipe() {
 
     try {
       const form = new FormData();
-      for (const photo of photos) form.append("image", photo.file);
+      for (const photo of photos) {
+        form.append("image", await uploadablePhoto(photo.file));
+      }
       const response = await fetch("/api/parse-recipe", {
         method: "POST",
         body: form,
       });
-      const data: ParsedRecipe | { error?: string } = await response.json();
+      const data = await readJson<ParsedRecipe>(response);
 
       if (!response.ok || !("title" in data)) {
         const message =
@@ -194,7 +196,7 @@ export default function AddRecipe() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: text.trim() }),
       });
-      const data: ParsedRecipe | { error?: string } = await response.json();
+      const data = await readJson<ParsedRecipe>(response);
 
       if (!response.ok || !("title" in data)) {
         const message =
@@ -648,6 +650,46 @@ export default function AddRecipe() {
       </main>
     </div>
   );
+}
+
+async function readJson<T extends { title?: string }>(
+  response: Response,
+): Promise<T | { error?: string }> {
+  const body = await response.text();
+  try {
+    return JSON.parse(body) as T | { error?: string };
+  } catch {
+    throw new Error("Those photos could not be uploaded. Try fewer or smaller images.");
+  }
+}
+
+async function uploadablePhoto(file: File) {
+  if (typeof createImageBitmap !== "function") return file;
+
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d");
+    if (!context) {
+      bitmap.close();
+      return file;
+    }
+    context.drawImage(bitmap, 0, 0, width, height);
+    bitmap.close();
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/jpeg", 0.82),
+    );
+    if (!blob || blob.size === 0) return file;
+    const name = file.name.replace(/\.[^.]+$/, "") || "recipe-page";
+    return new File([blob], `${name}.jpg`, { type: "image/jpeg" });
+  } catch {
+    return file;
+  }
 }
 
 function chosenPhoto(file: File): ChosenPhoto {
