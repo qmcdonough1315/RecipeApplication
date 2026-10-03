@@ -107,14 +107,18 @@ export async function POST(request: Request) {
     }
 
     console.error("parse-recipe failed", error);
-    const busy = error instanceof Error && /high demand|UNAVAILABLE/i.test(error.message);
+    const message = error instanceof Error ? error.message : "";
+    const busy = /high demand|UNAVAILABLE/i.test(message);
+    const quota = /RESOURCE_EXHAUSTED|quota exceeded|exceeded your current quota/i.test(message);
     return NextResponse.json(
       {
         error: busy
           ? "The recipe model is busy right now. Try again in a moment."
-          : "Failed to parse the recipe.",
+          : quota
+            ? "The recipe model has reached its daily request limit. Try again tomorrow."
+            : "Failed to parse the recipe.",
       },
-      { status: busy ? 503 : 500 },
+      { status: busy ? 503 : quota ? 429 : 500 },
     );
   }
 }
